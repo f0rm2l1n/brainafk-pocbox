@@ -18,10 +18,12 @@ sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from pocbox_builder import (  # noqa: E402
     PROTOCOL_VERSION,
+    RUNTIME_MANIFEST_PROTOCOL,
     builder_env,
     docker_build_options,
     empty_handle,
     prepare_runtime_root,
+    write_runtime_manifest,
     scan_unique_tag_component,
 )
 from pocbox_builder.cli import run_builder_cli  # noqa: E402
@@ -128,7 +130,10 @@ RELATIONS = [
         "description": "Sandbox gateway 会把代码执行请求分发到这个 worker。",
     },
 ]
-POC_REQUIREMENTS_MD = ""
+POC_REQUIREMENTS_MD = (
+    "使用 BrainAFK 已为当前 lease 启动并持有的 stack。真实宿主机地址以 "
+    "runtime-urls.json 为准；不要自行启动、替换或停止 stack。"
+)
 BUNDLED_RUNTIME_FILES = (
     "runtime/README.md",
     "runtime/compose.yaml",
@@ -190,22 +195,6 @@ def _build_source_environment(request: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def _source_commit(source_root: Path, *, self_test: bool, request_commit: str) -> str:
-    if self_test:
-        return request_commit
-    completed = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=source_root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    commit = completed.stdout.strip()
-    if not commit:
-        raise RuntimeError(f"Could not resolve git HEAD for source checkout: {source_root}")
-    return commit
-
-
 def _validate_source(source_root: Path) -> None:
     missing = [path for path in REQUIRED_SOURCE_PATHS if not (source_root / path).exists()]
     if missing:
@@ -230,11 +219,11 @@ def _backend_version(source_root: Path) -> str:
 def _targets(
     request: dict[str, Any],
     source_root: Path,
-    source_commit: str,
+    scan_commit: str,
 ) -> list[dict[str, Any]]:
     tag_request = {
         **request,
-        "source": {**request["source"], "commit": source_commit},
+        "source": {**request["source"], "commit": scan_commit},
     }
     tag = scan_unique_tag_component(tag_request)
     environment = _build_source_environment(request)
@@ -399,7 +388,7 @@ def _write_manifest(
     request: dict[str, Any],
     runtime_root: Path,
     source_root: Path,
-    source_commit: str,
+    scan_commit: str,
     targets: list[dict[str, Any]],
     images: dict[str, str],
     ready: bool,
@@ -422,9 +411,7 @@ def _write_manifest(
         "preset_key": PRESET_KEY,
         "environment_id": request["execution"]["environment_id"],
         "generated_at": datetime.now(UTC).isoformat(),
-        "project_commit": source_commit,
-        "runtime_status": "ready" if ready else "failed",
-        "runtime_status_reason": reason,
+        "project_commit": scan_commit,
         "build_success": ready,
         "build_status_reason": reason,
         "version_fidelity": (
@@ -467,27 +454,18 @@ def _write_manifest(
             ],
         },
         "runtime_sidecars": {"runtime_urls": "runtime-urls.json"},
-        "source_checkout": {"path": str(source_root), "commit": source_commit},
+        "source_input": {"path": str(source_root), "commit": scan_commit},
         "source_build": {
-            "session_source_dirname": "source_checkout",
+            "session_source_dirname": "source_input",
             "targets": source_targets,
             "package_sources": _build_source_environment(request),
         },
         "build_outputs": {"images": images},
-        "phase5_guidance": (
-            "使用 BrainAFK 已为当前 lease 启动并持有的 stack。真实宿主机地址以 "
-            "runtime-urls.json 为准；不要自行启动、替换或停止 stack。"
-        ),
     }
-    (runtime_root / "environment_manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    write_runtime_manifest(runtime_root, manifest)
 
 
 def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
-    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
-        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
     source_root = Path(str(request["source"]["path"])).expanduser().resolve()
     if not source_root.is_dir():
         raise FileNotFoundError(f"openJiuwen source checkout is not a directory: {source_root}")
@@ -495,18 +473,14 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         _prepare_self_test_source(source_root)
     _validate_source(source_root)
     _assert_files(PRESET_ROOT, BUNDLED_RUNTIME_FILES, "openJiuwen preset bundle")
-    source_commit = _source_commit(
-        source_root,
-        self_test=self_test,
-        request_commit=str(request["source"]["commit"]),
-    )
+    scan_commit = str(request["source"]["commit"])
     runtime_root = prepare_runtime_root(request)
     shutil.copytree(PRESET_ROOT / "runtime", runtime_root, dirs_exist_ok=True, symlinks=True)
     for script in (runtime_root / "scripts").glob("*.sh"):
         script.chmod(0o755)
     readme = (PRESET_ROOT / "runtime" / "README.md").read_text(encoding="utf-8")
     (runtime_root / "README.md").write_text(readme, encoding="utf-8")
-    targets = _targets(request, source_root, source_commit)
+    targets = _targets(request, source_root, scan_commit)
     images = {
         "OPENJIUWEN_MYSQL_IMAGE": "mysql:8.4.5",
         **{target["name"]: target["image_ref"] for target in targets},
@@ -521,7 +495,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         request,
         runtime_root,
         source_root,
-        source_commit,
+        scan_commit,
         targets,
         images,
         ready,
@@ -543,7 +517,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         )
         if manifest.get("preset_key") != PRESET_KEY:
             raise ValueError("openJiuwen self-test manifest has the wrong preset key")
-        if manifest.get("source_checkout", {}).get("commit") != source_commit:
+        if manifest.get("source_input", {}).get("commit") != scan_commit:
             raise ValueError("openJiuwen self-test manifest lost the source commit")
         if set(manifest.get("build_outputs", {}).get("images", {})) != set(images):
             raise ValueError("openJiuwen self-test manifest lost planned source images")
@@ -578,7 +552,6 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             "已校验所选源码 checkout、解析精确 Git HEAD，并据此标记全部应用镜像。",
             "运行时保留标准 start/stop/health helper、动态宿主机端口和服务拓扑。",
         ],
-        "source_commit": source_commit,
         "runtime": {
             "kind": "docker_compose",
             "mode": "hybrid",
@@ -587,6 +560,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             "labels": ["openjiuwen", "studio", "python", "web", "docker", "compose"],
             "poc_requirements_md": POC_REQUIREMENTS_MD,
             "manifest_path": "environment_manifest.json",
+            "manifest_protocol": RUNTIME_MANIFEST_PROTOCOL,
             "handle": handle,
             "lifecycle": {
                 "isolation": "clone_per_poc",
@@ -603,7 +577,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             },
             "kernel_qemu_runtime": {},
             "extensions": {
-                "source_checkout": {"path": str(source_root), "commit": source_commit},
+                "source_input": {"path": str(source_root), "commit": scan_commit},
                 "build_outputs": {"images": images},
             },
         },
@@ -611,4 +585,4 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_builder_cli(prepare))
+    raise SystemExit(run_builder_cli(prepare, expected_builder_key=PRESET_KEY))

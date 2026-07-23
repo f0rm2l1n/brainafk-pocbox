@@ -92,9 +92,7 @@ def check_production_builders(manifest_paths: list[Path]) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    target = parser.add_mutually_exclusive_group()
-    target.add_argument("--all", action="store_true")
-    target.add_argument("--preset", action="append", default=[])
+    parser.add_argument("--preset", action="append", default=[])
     args = parser.parse_args()
 
     errors, production, examples = validate_repository(REPOSITORY_ROOT)

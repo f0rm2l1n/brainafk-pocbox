@@ -17,10 +17,12 @@ sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from pocbox_builder import (  # noqa: E402
     PROTOCOL_VERSION,
+    RUNTIME_MANIFEST_PROTOCOL,
     builder_env,
     docker_build_options,
     empty_handle,
     prepare_runtime_root,
+    write_runtime_manifest,
     scan_unique_tag_component,
     shell_exports,
 )
@@ -236,8 +238,6 @@ def _manifest(
         "preset_key": PRESET_KEY,
         "generated_at": datetime.now(UTC).isoformat(),
         "project_commit": request["source"]["commit"],
-        "runtime_status": status,
-        "runtime_status_reason": reason,
         "build_mode": "docker",
         "build_success": ready,
         "image_tag": image_tag,
@@ -318,18 +318,10 @@ def _manifest(
             "default_superuser": "builder",
             "default_container_port": 5432,
         },
-        "phase5_guidance": (
-            "Use the openGauss service already running in the container held by BrainAFK "
-            "for the current lease, and use the lease-provided loopback endpoint to exercise "
-            "openGauss over gsql/libpq. Keep source inspection on the host repo checkout and "
-            "preserve SQL reproducers plus stderr under /artifacts."
-        ),
     }
 
 
 def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
-    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
-        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
     _check_required_resources()
     runtime_root = prepare_runtime_root(request)
     source_root = Path(str(request["source"]["path"])).resolve()
@@ -397,10 +389,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         status,
         reason,
     )
-    (runtime_root / "environment_manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    write_runtime_manifest(runtime_root, manifest)
 
     handle = empty_handle()
     handle.update(
@@ -436,7 +425,6 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         "status_reason": reason,
         "summary": summary,
         "notes": notes,
-        "source_commit": str(request["source"]["commit"]),
         "runtime": {
             "kind": "docker_single",
             "mode": "dynamic",
@@ -448,8 +436,15 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             ),
             "profile": "opengauss-single-node",
             "labels": ["opengauss", "openEuler", "database", "docker"],
-            "poc_requirements_md": "",
+            "poc_requirements_md": (
+                "Use the openGauss service already running in the container held by "
+                "BrainAFK for the current lease, and use the lease-provided loopback "
+                "endpoint to exercise openGauss over gsql/libpq. Keep source inspection "
+                "on the host repo checkout and preserve SQL reproducers plus stderr "
+                "under /artifacts."
+            ),
             "manifest_path": "environment_manifest.json",
+            "manifest_protocol": RUNTIME_MANIFEST_PROTOCOL,
             "handle": handle,
             "lifecycle": {
                 "isolation": "container_per_poc",
@@ -470,4 +465,4 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_builder_cli(prepare))
+    raise SystemExit(run_builder_cli(prepare, expected_builder_key=PRESET_KEY))

@@ -19,6 +19,6 @@ phase2_guidance: |
   必须生成由 BrainAFK 管理的 compose 运行环境，包含 backend/MySQL/Redis/PostgreSQL
   服务、动态 localhost 端口、runtime-urls.json、runtime-auth.json 和辅助脚本，
   并通过 backend health endpoint 验证整套栈。Phase5 应修改复制出的
-  source_checkout/，重建 backend 镜像，重启整套栈，并基于导出的 localhost URL 与
+  source_input/，重建 backend 镜像，重启整套栈，并基于导出的 localhost URL 与
   generated auth 重新验证。真实 GitCode OAuth、邮件、Volcengine、LiteLLM 等外部集成
   不属于当前 ready surface。

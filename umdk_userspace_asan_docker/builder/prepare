@@ -17,9 +17,11 @@ sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from pocbox_builder import (  # noqa: E402
     PROTOCOL_VERSION,
+    RUNTIME_MANIFEST_PROTOCOL,
     docker_build_options,
     empty_handle,
     prepare_runtime_root,
+    write_runtime_manifest,
     scan_unique_tag_component,
     shell_exports,
 )
@@ -291,8 +293,6 @@ def _manifest(
         "environment_id": request["execution"]["environment_id"],
         "generated_at": datetime.now(UTC).isoformat(),
         "project_commit": request["source"]["commit"],
-        "runtime_status": status,
-        "runtime_status_reason": reason,
         "build_success": image_ready and validation_passed,
         "build_status_reason": reason,
         "image_tag": image_tag,
@@ -387,28 +387,10 @@ def _manifest(
             "hardware CQE/IMM injection",
             "kernel UMS module execution",
         ],
-        "phase5_guidance": (
-            "在 BrainAFK 为当前 lease 持有的容器内，使用 /workspace/code 的 finding "
-            "可写项目工作区，重新配置到启用 ASAN 的 /workspace/build/asan，优先使用"
-            "项目已有的用户态目标集与构建入口，而不是盲目执行默认的 ALL 构建，并将"
-            "崩溃产物保存在 /artifacts。该环境默认注入 BrainAFK UMDK fake UB provider，"
-            "它只用于让 UMDK userspace control-plane 代码越过本机缺少 /dev/uburma、"
-            "provider 和基础 device/ucontext 的启动前提。若 PoC 触达真实编译产物中的 "
-            "URPC/DLock/UMS userspace control-plane、loopback TCP listener 或真实 "
-            "message handler，不应仅因 fake provider 存在而打回 blocked；同时必须把 "
-            "/artifacts/brainafk-umdk-fake-ub.log、服务启动日志和 handler 证据纳入产物。"
-            "优先参考 UMDK 源码 test 目录和已有用户态测试/示例来组织 PoC，复用其初始化、"
-            "对象创建、消息处理、异常路径和 ASAN 触发方式；不要仅因为容器内没有真实 "
-            "UB/URMA 硬件设备就放弃。fake provider 本身的 open/ioctl/mmap 行为不能作为"
-            "漏洞证据；任何依赖真实 DMA、SVA、远端 UB fabric、硬件 CQE/IMM 注入或 "
-            "UMS 内核模块执行的 PoC 仍应保持 blocked 或转入硬件实验。"
-        ),
     }
 
 
 def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
-    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
-        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
     _check_required_resources()
     runtime_root = prepare_runtime_root(request)
     shutil.copyfile(
@@ -464,10 +446,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         status,
         reason,
     )
-    (runtime_root / "environment_manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    write_runtime_manifest(runtime_root, manifest)
 
     handle = empty_handle()
     handle.update(
@@ -497,15 +476,22 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         "status_reason": reason,
         "summary": summary,
         "notes": notes,
-        "source_commit": str(request["source"]["commit"]),
         "runtime": {
             "kind": "docker_single",
             "mode": "hybrid",
             "readme_md": readme,
             "profile": "umdk-userspace-project",
             "labels": ["umdk", "userspace", "project-runtime", "docker", "asan"],
-            "poc_requirements_md": "",
+            "poc_requirements_md": (
+                "在 BrainAFK 为当前 lease 持有的容器内使用 /workspace/code 的 finding "
+                "可写工作区，以 ASAN 配置重新构建相关用户态目标，并将崩溃产物保存到 "
+                "/artifacts。fake UB provider 只用于满足本机缺少 /dev/uburma、provider "
+                "及基础 device/ucontext 的启动前提，不能作为漏洞证据。真实 DMA、SVA、"
+                "远端 UB fabric、硬件 CQE/IMM 注入或 UMS 内核模块执行仍必须标记为 "
+                "blocked 或转入硬件环境。"
+            ),
             "manifest_path": "environment_manifest.json",
+            "manifest_protocol": RUNTIME_MANIFEST_PROTOCOL,
             "handle": handle,
             "lifecycle": {
                 "isolation": "container_per_poc",
@@ -523,4 +509,4 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_builder_cli(prepare))
+    raise SystemExit(run_builder_cli(prepare, expected_builder_key=PRESET_KEY))

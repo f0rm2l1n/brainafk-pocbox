@@ -3,7 +3,7 @@ set -euo pipefail
 
 runtime_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 env_file="$runtime_root/.env.runtime"
-sql_root="$runtime_root/source_checkout/sql"
+sql_root="$runtime_root/source_input/sql"
 seed_sql="$runtime_root/bootstrap/seed-opencsitool-minimal.sql"
 baseline_sql="$sql_root/20260208_100100_init_project.sql"
 baseline_name="$(basename "$baseline_sql")"

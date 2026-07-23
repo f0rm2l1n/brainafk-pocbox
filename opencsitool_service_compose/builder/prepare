@@ -16,9 +16,11 @@ sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from pocbox_builder import (  # noqa: E402
     PROTOCOL_VERSION,
+    RUNTIME_MANIFEST_PROTOCOL,
     docker_build_options,
     empty_handle,
     prepare_runtime_root,
+    write_runtime_manifest,
     scan_unique_tag_component,
     shell_exports,
 )
@@ -95,7 +97,11 @@ RELATIONS = [
         "description": "后端要求 LiteLLM PostgreSQL 数据源可达。",
     },
 ]
-POC_REQUIREMENTS_MD = ""
+POC_REQUIREMENTS_MD = (
+    "使用 BrainAFK 已为当前 lease 启动并持有的 stack，读取 runtime-urls.json "
+    "中的 backend URL；需要认证态时读取 runtime-auth.json 或 runtime-auth.env。"
+    "不要自行启动、替换或停止 stack。"
+)
 BUNDLED_RUNTIME_FILES = (
     "README.md",
     "runtime/compose.yaml",
@@ -143,22 +149,6 @@ def _prepare_self_test_source(source_root: Path) -> None:
         path.write_text(content, encoding="utf-8")
 
 
-def _source_commit(source_root: Path, *, self_test: bool, request_commit: str) -> str:
-    if self_test:
-        return request_commit
-    completed = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=source_root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    commit = completed.stdout.strip()
-    if not commit:
-        raise RuntimeError(f"Could not resolve git HEAD for source checkout: {source_root}")
-    return commit
-
-
 def _validate_source(source_root: Path) -> None:
     missing = [path for path in REQUIRED_SOURCE_PATHS if not (source_root / path).exists()]
     if missing:
@@ -171,18 +161,18 @@ def _validate_source(source_root: Path) -> None:
 def _copy_source(source_root: Path, runtime_root: Path) -> None:
     shutil.copytree(
         source_root,
-        runtime_root / "source_checkout",
+        runtime_root / "source_input",
         symlinks=True,
         ignore=shutil.ignore_patterns(*sorted(SOURCE_COPY_IGNORE_NAMES)),
     )
 
 
 def _planned_images(
-    request: dict[str, Any], source_commit: str
+    request: dict[str, Any], scan_commit: str
 ) -> dict[str, str]:
     tag_request = {
         **request,
-        "source": {**request["source"], "commit": source_commit},
+        "source": {**request["source"], "commit": scan_commit},
     }
     tag = scan_unique_tag_component(tag_request)
     return {
@@ -250,7 +240,7 @@ def _write_rebuild_helper(request: dict[str, Any], runtime_root: Path) -> None:
 set -euo pipefail
 {shell_exports(request)}
 runtime_root="$(cd "$(dirname "${{BASH_SOURCE[0]}}")/.." && pwd)"
-source_root="$runtime_root/source_checkout"
+source_root="$runtime_root/source_input"
 for env_path in "$runtime_root/.env.runtime.example" "$runtime_root/.env.runtime"; do
   if [ -f "$env_path" ]; then set -a; . "$env_path"; set +a; fi
 done
@@ -308,7 +298,7 @@ def _write_manifest(
     request: dict[str, Any],
     runtime_root: Path,
     source_root: Path,
-    source_commit: str,
+    scan_commit: str,
     images: dict[str, str],
     ready: bool,
     reason: str,
@@ -319,9 +309,7 @@ def _write_manifest(
         "preset_key": PRESET_KEY,
         "environment_id": request["execution"]["environment_id"],
         "generated_at": datetime.now(UTC).isoformat(),
-        "project_commit": source_commit,
-        "runtime_status": "ready" if ready else "failed",
-        "runtime_status_reason": reason,
+        "project_commit": scan_commit,
         "build_success": ready,
         "build_status_reason": reason,
         "entrypoints": [
@@ -362,9 +350,9 @@ def _write_manifest(
             "runtime_auth": "runtime-auth.json",
             "runtime_auth_env": "runtime-auth.env",
         },
-        "source_checkout": {"path": str(source_root), "commit": source_commit},
+        "source_input": {"path": str(source_root), "commit": scan_commit},
         "source_build": {
-            "session_source_dirname": "source_checkout",
+            "session_source_dirname": "source_input",
             "targets": [
                 {
                     "service": "backend",
@@ -386,21 +374,11 @@ def _write_manifest(
                 runtime_root / "logs" / "validate-opencsitool-stack.log"
             ),
         },
-        "phase5_guidance": (
-            "使用 BrainAFK 已为当前 lease 启动并持有的 stack，读取 runtime-urls.json "
-            "中的 backend URL；需要认证态时读取 runtime-auth.json 或 runtime-auth.env。"
-            "不要自行启动、替换或停止 stack。"
-        ),
     }
-    (runtime_root / "environment_manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    write_runtime_manifest(runtime_root, manifest)
 
 
 def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
-    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
-        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
     source_root = Path(str(request["source"]["path"])).expanduser().resolve()
     if not source_root.is_dir():
         raise FileNotFoundError(f"OpenCSITool source checkout is not a directory: {source_root}")
@@ -408,11 +386,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         _prepare_self_test_source(source_root)
     _validate_source(source_root)
     _assert_files(PRESET_ROOT, BUNDLED_RUNTIME_FILES, "OpenCSITool preset bundle")
-    source_commit = _source_commit(
-        source_root,
-        self_test=self_test,
-        request_commit=str(request["source"]["commit"]),
-    )
+    scan_commit = str(request["source"]["commit"])
     runtime_root = prepare_runtime_root(request)
     shutil.copytree(PRESET_ROOT / "runtime", runtime_root, dirs_exist_ok=True, symlinks=True)
     for script in (runtime_root / "scripts").glob("*.sh"):
@@ -420,7 +394,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
     readme = (PRESET_ROOT / "README.md").read_text(encoding="utf-8")
     (runtime_root / "README.md").write_text(readme, encoding="utf-8")
     _copy_source(source_root, runtime_root)
-    images = _planned_images(request, source_commit)
+    images = _planned_images(request, scan_commit)
     _write_env(runtime_root, images)
     _write_rebuild_helper(request, runtime_root)
     ready, reason = (
@@ -429,7 +403,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         else _build_and_validate(request, source_root, runtime_root, images)
     )
     _write_manifest(
-        request, runtime_root, source_root, source_commit, images, ready, reason
+        request, runtime_root, source_root, scan_commit, images, ready, reason
     )
     if self_test:
         _assert_files(
@@ -438,7 +412,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             "generated OpenCSITool runtime",
         )
         _assert_files(
-            runtime_root / "source_checkout",
+            runtime_root / "source_input",
             REQUIRED_SOURCE_PATHS,
             "generated OpenCSITool source checkout",
         )
@@ -447,7 +421,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         )
         if manifest.get("preset_key") != PRESET_KEY:
             raise ValueError("OpenCSITool self-test manifest has the wrong preset key")
-        if manifest.get("source_checkout", {}).get("commit") != source_commit:
+        if manifest.get("source_input", {}).get("commit") != scan_commit:
             raise ValueError("OpenCSITool self-test manifest lost the source commit")
     handle = empty_handle()
     handle.update(
@@ -455,7 +429,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             "compose_file": str((runtime_root / "compose.yaml").resolve()),
             "project_dir": str(runtime_root),
             "workspace_dir": str(runtime_root),
-            "code_path": str(runtime_root / "source_checkout"),
+            "code_path": str(runtime_root / "source_input"),
             "copyable": True,
             "reusable": True,
             "services": SERVICES,
@@ -481,7 +455,6 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             "已从所选源码 checkout 构建 backend，并保留精确 Git HEAD。",
             "运行时包含 backend、MySQL、Redis、PostgreSQL、动态端口、认证态和健康检查。",
         ],
-        "source_commit": source_commit,
         "runtime": {
             "kind": "docker_compose",
             "mode": "hybrid",
@@ -490,6 +463,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             "labels": ["opencsitool", "java", "web", "docker", "compose"],
             "poc_requirements_md": POC_REQUIREMENTS_MD,
             "manifest_path": "environment_manifest.json",
+            "manifest_protocol": RUNTIME_MANIFEST_PROTOCOL,
             "handle": handle,
             "lifecycle": {
                 "isolation": "clone_per_poc",
@@ -506,7 +480,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             },
             "kernel_qemu_runtime": {},
             "extensions": {
-                "source_checkout": {"path": str(source_root), "commit": source_commit},
+                "source_input": {"path": str(source_root), "commit": scan_commit},
                 "build_outputs": {"images": images},
             },
         },
@@ -514,4 +488,4 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_builder_cli(prepare))
+    raise SystemExit(run_builder_cli(prepare, expected_builder_key=PRESET_KEY))

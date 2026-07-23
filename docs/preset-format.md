@@ -106,3 +106,23 @@ adapter 不维护 preset 专属白名单。普通用户输入应优先通过
 Result 中会影响 BrainAFK 行为的字段必须显式建模，例如
 `kernel_qemu_runtime`。`extensions` 只用于 PocBox 自有的附加诊断信息，消费端会把
 它放进 `pocbox.extensions` 命名空间，不允许它覆盖 BrainAFK metadata。
+
+## Prepare v1 所有权与版本边界
+
+BrainAFK 调用 builder 前已经准备好 `source.path`，其中 `source.commit` 是扫描源码
+版本的权威值；PocBox submodule 自己的 commit 则决定 builder 和资源版本，两者彼此
+独立。Builder 不得改变源码 revision。公共 CLI 会读取 `git rev-parse HEAD`：
+一致时写入 `builder_observed_source_commit`，不一致时直接失败，绝不自行 checkout。
+
+BrainAFK 同时保证 `workspace.runtime_output_path` 在调用时不存在。Builder 从零创建
+并完整拥有该目录；公共 helper 遇到已有路径会拒绝执行，不会替 adapter 清理旧产物。
+因此 retry 的旧产物清理由调用方负责，builder 失败时可以保留部分文件用于诊断。
+
+`ready` result 必须提供完整 runtime descriptor，并在 runtime 根目录写出
+`environment_manifest.json`。其 `protocol_version` 和 result 中的
+`runtime.manifest_protocol` 都固定为 `pocbox.runtime-manifest.v1`。环境使用约束的
+唯一来源是 `runtime.poc_requirements_md`，manifest 不再复制 `phase5_guidance`。
+
+`failed` result 只需返回结构化的 `status_reason`、`summary`、`notes` 和
+`builder_observed_source_commit`，可以省略 `runtime`。这使构建失败原因能原样进入
+BrainAFK Runtime Contract，而不会被 ready runtime 的 handle/文件完整性检查覆盖。

@@ -49,6 +49,8 @@ git submodule update --init --recursive
 ```
 
 发布产物会复制 gitlink 所指 revision 的资源，不会在运行时从 PocBox remote 拉取代码。
+PocBox commit 只标识 preset/builder 资源版本；扫描源码 commit 由 BrainAFK 单独
+记录并在调用 builder 前准备。Builder 只校验该 checkout，不负责切换源码版本。
 
 ## 3. Zhongjing
 

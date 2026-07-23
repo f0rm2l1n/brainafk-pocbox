@@ -15,9 +15,11 @@ sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from pocbox_builder import (  # noqa: E402
     PROTOCOL_VERSION,
+    RUNTIME_MANIFEST_PROTOCOL,
     docker_build_options,
     empty_handle,
     prepare_runtime_root,
+    write_runtime_manifest,
     scan_unique_tag_component,
     shell_exports,
 )
@@ -183,8 +185,6 @@ def _run_real_build(
 
 
 def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
-    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
-        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
     _check_required_resources()
     runtime_root = prepare_runtime_root(request)
     (runtime_root / "toolchain" / "Dockerfile").write_bytes(
@@ -225,8 +225,6 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         "environment_id": request["execution"]["environment_id"],
         "generated_at": datetime.now(UTC).isoformat(),
         "project_commit": request["source"]["commit"],
-        "runtime_status": status,
-        "runtime_status_reason": reason,
         "build_success": ready,
         "build_status_reason": reason,
         "image_tag": image_tag,
@@ -298,10 +296,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             "https_enabled_by_default": False,
         },
     }
-    (runtime_root / "environment_manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    write_runtime_manifest(runtime_root, manifest)
 
     handle = empty_handle()
     handle.update(
@@ -333,7 +328,6 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             "CivetWeb preset 由 PocBox prepare builder 构建和验证。",
             "Phase5 和 repair 使用独立容器及动态映射的本机端口。",
         ],
-        "source_commit": str(request["source"]["commit"]),
         "runtime": {
             "kind": "docker_single",
             "mode": "dynamic",
@@ -342,6 +336,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             "labels": ["civetweb", "web", "http", "docker", "asan"],
             "poc_requirements_md": "",
             "manifest_path": "environment_manifest.json",
+            "manifest_protocol": RUNTIME_MANIFEST_PROTOCOL,
             "handle": handle,
             "lifecycle": {
                 "isolation": "container_per_poc",
@@ -359,4 +354,4 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_builder_cli(prepare))
+    raise SystemExit(run_builder_cli(prepare, expected_builder_key=PRESET_KEY))

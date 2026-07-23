@@ -50,7 +50,7 @@ def test_prepare_result_schema_rejects_docker_runtime_without_reference() -> Non
         "status_reason": "",
         "summary": "invalid Docker runtime",
         "notes": [],
-        "source_commit": "",
+        "builder_observed_source_commit": "",
         "runtime": {
             "kind": "docker_single",
             "mode": "dynamic",
@@ -59,6 +59,7 @@ def test_prepare_result_schema_rejects_docker_runtime_without_reference() -> Non
             "profile": "",
             "labels": [],
             "manifest_path": "environment_manifest.json",
+            "manifest_protocol": "pocbox.runtime-manifest.v1",
             "handle": empty_handle(),
             "lifecycle": {
                 "isolation": "container_per_poc",
@@ -78,3 +79,43 @@ def test_prepare_result_schema_rejects_docker_runtime_without_reference() -> Non
 
     assert any("is not one of" in error.message for error in errors)
     assert any("should be non-empty" in error.message for error in errors)
+
+
+def test_prepare_result_schema_accepts_failed_diagnostics_without_runtime() -> None:
+    repository_root = Path(__file__).resolve().parents[1]
+    schema = json.loads(
+        (repository_root / "schemas" / "prepare-result.schema.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    result = {
+        "protocol_version": "pocbox.prepare.v1",
+        "status": "failed",
+        "status_reason": "docker build failed",
+        "summary": "Runtime preparation failed.",
+        "notes": ["See the builder log."],
+        "builder_observed_source_commit": "abc123",
+    }
+
+    jsonschema.Draft202012Validator(schema).validate(result)
+
+
+def test_prepare_result_schema_requires_runtime_when_ready() -> None:
+    repository_root = Path(__file__).resolve().parents[1]
+    schema = json.loads(
+        (repository_root / "schemas" / "prepare-result.schema.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    result = {
+        "protocol_version": "pocbox.prepare.v1",
+        "status": "ready",
+        "status_reason": "",
+        "summary": "Runtime preparation succeeded.",
+        "notes": [],
+        "builder_observed_source_commit": "abc123",
+    }
+
+    errors = list(jsonschema.Draft202012Validator(schema).iter_errors(result))
+
+    assert any("'runtime' is a required property" in error.message for error in errors)

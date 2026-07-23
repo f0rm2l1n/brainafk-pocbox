@@ -10,8 +10,7 @@
     "status_reason",
     "summary",
     "notes",
-    "source_commit",
-    "runtime"
+    "builder_observed_source_commit"
   ],
   "properties": {
     "protocol_version": {"const": "pocbox.prepare.v1"},
@@ -22,7 +21,7 @@
       "type": "array",
       "items": {"type": "string"}
     },
-    "source_commit": {"type": "string"},
+    "builder_observed_source_commit": {"type": "string"},
     "runtime": {
       "type": "object",
       "additionalProperties": false,
@@ -34,6 +33,7 @@
         "profile",
         "labels",
         "manifest_path",
+        "manifest_protocol",
         "handle",
         "lifecycle",
         "healthcheck",
@@ -64,6 +64,7 @@
           "type": "string",
           "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
         },
+        "manifest_protocol": {"const": "pocbox.runtime-manifest.v1"},
         "handle": {"$ref": "#/$defs/handle"},
         "lifecycle": {"$ref": "#/$defs/lifecycle"},
         "healthcheck": {"type": "object"},
@@ -158,6 +159,15 @@
       ]
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "required": ["status"],
+        "properties": {"status": {"const": "ready"}}
+      },
+      "then": {"required": ["runtime"]}
+    }
+  ],
   "$defs": {
     "port": {
       "type": "object",

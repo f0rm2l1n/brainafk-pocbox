@@ -63,14 +63,14 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python scripts/validate_presets.py
 .venv/bin/python scripts/check_resource_syntax.py
-.venv/bin/python scripts/check_contribution.py --all
+.venv/bin/python scripts/check_contribution.py
 .venv/bin/python -m pytest -q
 sha256sum --check third_party/busybox/SHA256SUMS
 .venv/bin/python examples/example_local_http/runtime/server.py --self-test
 ```
 
 当前环境如果已经安装 PyYAML 和 jsonschema，也可以直接使用 `python3`。
-外部贡献者应优先运行 `scripts/check_contribution.py --all`；它已经包含 manifest
+外部贡献者应优先运行 `scripts/check_contribution.py`；它已经包含 manifest
 和资源语法检查，不依赖 BrainAFK 源码，并与 PR CI 使用相同的基础 conformance
 门限。上面的单项命令主要用于定位具体失败。
 

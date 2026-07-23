@@ -18,9 +18,12 @@ sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from pocbox_builder import (  # noqa: E402
     PROTOCOL_VERSION,
+    RUNTIME_MANIFEST_PROTOCOL,
     builder_env,
+    detect_kernel_qemu_runtime,
     empty_handle,
     prepare_runtime_root,
+    write_runtime_manifest,
 )
 from pocbox_builder.cli import run_builder_cli  # noqa: E402
 
@@ -208,51 +211,10 @@ def _run_builder(
 
 
 def _kernel_contract(runtime_root: Path) -> dict[str, object]:
-    launchers = [
-        path.relative_to(runtime_root).as_posix()
-        for path in (runtime_root / "start-qemu.sh", runtime_root / "run-qemu.sh")
-        if path.is_file()
-    ]
-    kernels = [
-        path.relative_to(runtime_root).as_posix()
-        for path in (
-            runtime_root / "Image",
-            runtime_root / "build" / "arch" / "arm64" / "boot" / "Image",
-        )
-        if path.is_file()
-    ]
-    rootfs = [
-        path.relative_to(runtime_root).as_posix()
-        for path in (runtime_root / "rootfs.cpio", runtime_root / "rootfs.cpio.gz")
-        if path.is_file()
-    ]
-    modules = [
-        path.relative_to(runtime_root).as_posix()
-        for path in sorted(runtime_root.rglob("*.ko"))[:100]
-    ]
-    vmlinux = [
-        path.relative_to(runtime_root).as_posix()
-        for path in (runtime_root / "vmlinux", runtime_root / "build" / "vmlinux")
-        if path.is_file()
-    ]
-    missing = []
-    if not launchers:
-        missing.append("qemu_launcher")
-    if not kernels:
-        missing.append("kernel_image")
-    if not rootfs:
-        missing.append("rootfs_or_initramfs")
-    detected = bool(launchers or kernels or rootfs or modules)
-    return {
-        "detected": detected,
-        "ready": detected and not missing,
-        "launcher_paths": launchers,
-        "kernel_image_paths": kernels,
-        "rootfs_paths": rootfs,
-        "module_paths": modules,
-        "vmlinux_paths": vmlinux,
-        "missing_required": missing if detected else [],
-    }
+    return detect_kernel_qemu_runtime(
+        runtime_root,
+        kernel_image_paths=("Image", "build/arch/arm64/boot/Image"),
+    )
 
 
 def _write_synthetic_runtime(runtime_root: Path) -> None:
@@ -317,8 +279,6 @@ def _manifest(
         "preset_key": PRESET_KEY,
         "generated_at": datetime.now(UTC).isoformat(),
         "kernel_commit": request["source"]["commit"],
-        "runtime_status": status,
-        "runtime_status_reason": status_reason,
         "build_mode": "docker",
         "build_workspace": str(build_workspace),
         "builder_image": BUILDER_IMAGE_TAG,
@@ -398,25 +358,10 @@ def _manifest(
             "DMA data movement",
             "URMA segment and jetty transport object semantics",
         ],
-        "phase5_guidance": (
-            "Use run_poc from the host runtime bundle for one-shot PoC execution; it builds a "
-            "temporary PoC initramfs, boots QEMU, and returns the guest command exit status. "
-            "Run init_urma_env first only when you are manually debugging inside an interactive "
-            "QEMU guest, then run check_urma_env there. The host-side check_urma_env only "
-            "validates the bundle layout and should not be treated as guest device evidence. "
-            "When a PoC needs a custom initramfs, use build_poc_initramfs so the PoC rootfs is "
-            "derived from the prepared rootfs and inherits every module under modules_dir; do "
-            "not hand-copy a partial module subset. The simulator should create "
-            "/dev/uburma/brainafk_urma0 through ubcore_register_device and uburma client "
-            "registration. Treat PoCs that require unsupported capabilities as blocked unless "
-            "the simulator source has been extended and health_json proves the capability is available."
-        ),
     }
 
 
 def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
-    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
-        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
     _validate_required_resources()
     workspace = Path(str(request["workspace"]["path"])).resolve()
     runtime_root = Path(str(request["workspace"]["runtime_output_path"])).resolve()
@@ -465,10 +410,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         status=status,
         status_reason=status_reason,
     )
-    (runtime_root / "environment_manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    write_runtime_manifest(runtime_root, manifest)
     handle = empty_handle()
     handle.update(
         {
@@ -499,7 +441,6 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             else build.summary
         ),
         "notes": notes,
-        "source_commit": str(request["source"]["commit"]),
         "runtime": {
             "kind": "local_dir",
             "mode": "dynamic",
@@ -517,6 +458,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             "profile": "linux-kernel-qemu-urma",
             "labels": ["linux-kernel", "qemu", "openEuler", "urma", "kasan"],
             "manifest_path": "environment_manifest.json",
+            "manifest_protocol": RUNTIME_MANIFEST_PROTOCOL,
             "handle": handle,
             "lifecycle": {
                 "isolation": "serial_shared",
@@ -534,4 +476,4 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_builder_cli(prepare))
+    raise SystemExit(run_builder_cli(prepare, expected_builder_key=PRESET_KEY))

@@ -29,7 +29,7 @@ key 或业务变量，因此新增 builder 不需要修改 BrainAFK。
 贡献者和 PR CI 使用同一个入口：
 
 ```bash
-python3 scripts/check_contribution.py --all
+python3 scripts/check_contribution.py
 ```
 
 该命令不依赖 BrainAFK 源码，负责检查 manifest、skills、资源语法、builder 路径和
@@ -45,6 +45,17 @@ python3 scripts/check_contribution.py --all
 
 ## v1 稳定性规则
 
+- BrainAFK 在调用前删除旧 `runtime_output_path`；builder 只接受不存在的输出路径并
+  从零完整创建 runtime。失败后留下的部分目录由 BrainAFK 在下一次调用前清理。
+- `source.commit` 是 BrainAFK 认定的 scan commit。Builder 只能读取源码并校验
+  `git rev-parse HEAD`，不得 checkout、switch、reset、fetch 或以其它方式改变源码
+  revision。Result 的 `builder_observed_source_commit` 只是观察值，不能替代
+  scan commit。
+- `ready` 必须返回完整 runtime descriptor，并写出
+  `pocbox.runtime-manifest.v1` 的 `environment_manifest.json`；`failed` 只要求
+  status、reason、summary、notes 和源码观察值，可以不返回 runtime。
+- 环境专属 PoC/repair 约束只通过 `runtime.poc_requirements_md` 进入 Runtime
+  Contract；runtime manifest 不维护第二份 `phase5_guidance`。
 - 新业务 preset、variant、资源、脚本和 builder 实现只修改 PocBox；不能要求
   BrainAFK 增加按 key 分支。
 - Builder 专属环境变量必须位于 `BRAINAFK_POCBOX_BUILDER_` 命名空间；不得要求

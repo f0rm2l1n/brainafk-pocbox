@@ -29,6 +29,8 @@
 - 不得把 `/home/...` 等开发机绝对路径写进 manifest 或脚本。
 - 默认不得使用特权容器、宿主机设备或任意公网下载。
 - 脚本必须使用 builder 提供的受控目录，不得清理仓库根目录或用户目录。
+- Builder 不得对 `source.path` 执行 checkout、switch、reset、fetch 或其它改变
+  revision 的操作；源码版本由 BrainAFK 准备，发现 HEAD 不一致时应直接失败。
 - 清理脚本必须幂等，只能释放当前 preset 创建的资源。
 - 缺少必需能力时应返回非零退出码并给出原因，不能伪造成功状态。
 - 环境 skill 只能补充 PoC 和 repair 回归验证，不得把环境专属指令扩散到
@@ -46,7 +48,7 @@ Zhongjing Security Team 授予贡献许可。第三方内容必须在 PR 中说�
 ## 本地检查
 
 ```bash
-python3 scripts/check_contribution.py --all
+python3 scripts/check_contribution.py
 python3 scripts/check_contribution.py --preset <preset_key>
 python3 -m pytest -q
 sha256sum --check third_party/busybox/SHA256SUMS

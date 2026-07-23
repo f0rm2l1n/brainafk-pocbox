@@ -8,13 +8,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .protocol import PROTOCOL_VERSION, load_request, write_result
+from .protocol import (
+    PROTOCOL_VERSION,
+    load_request,
+    observe_source_commit,
+    write_result,
+)
 
 
 Prepare = Callable[[dict[str, Any], bool], dict[str, Any]]
 
 
-def run_builder_cli(prepare: Prepare) -> int:
+def run_builder_cli(prepare: Prepare, *, expected_builder_key: str) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--request", type=Path)
     parser.add_argument("--result", type=Path)
@@ -53,6 +58,10 @@ def run_builder_cli(prepare: Prepare) -> int:
                 "settings": {"build_sources": {}},
             }
             result = prepare(request, True)
+            result["builder_observed_source_commit"] = observe_source_commit(
+                request,
+                self_test=True,
+            )
             if result.get("protocol_version") != PROTOCOL_VERSION:
                 raise ValueError("self-test returned the wrong protocol version")
             if result.get("status") != "ready":
@@ -64,6 +73,15 @@ def run_builder_cli(prepare: Prepare) -> int:
     if args.request is None or args.result is None:
         parser.error("--request and --result are required unless --self-test is used")
     request = load_request(args.request)
+    preset = request.get("preset")
+    builder_key = preset.get("builder_key") if isinstance(preset, dict) else None
+    if builder_key != expected_builder_key:
+        raise ValueError(
+            f"builder {expected_builder_key!r} cannot prepare request for "
+            f"{builder_key!r}"
+        )
+    observed_source_commit = observe_source_commit(request, self_test=False)
     result = prepare(request, False)
+    result["builder_observed_source_commit"] = observed_source_commit
     write_result(args.result, result)
     return 0

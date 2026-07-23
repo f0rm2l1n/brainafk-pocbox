@@ -27,7 +27,7 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
 
       - name: Check contribution contract
-        run: python scripts/check_contribution.py --all
+        run: python scripts/check_contribution.py
 
       - name: Test validation and protocol helpers
         run: python -m pytest -q

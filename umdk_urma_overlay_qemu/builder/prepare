@@ -18,9 +18,12 @@ sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from pocbox_builder import (  # noqa: E402
     PROTOCOL_VERSION,
+    RUNTIME_MANIFEST_PROTOCOL,
     builder_env,
+    detect_kernel_qemu_runtime,
     empty_handle,
     prepare_runtime_root,
+    write_runtime_manifest,
 )
 from pocbox_builder.cli import run_builder_cli  # noqa: E402
 
@@ -517,51 +520,10 @@ def _run_builder(
 
 
 def _kernel_contract(runtime_root: Path) -> dict[str, object]:
-    launchers = [
-        path.relative_to(runtime_root).as_posix()
-        for path in (runtime_root / "start-qemu.sh", runtime_root / "run-qemu.sh")
-        if path.is_file()
-    ]
-    kernels = [
-        path.relative_to(runtime_root).as_posix()
-        for path in (
-            runtime_root / "Image",
-            runtime_root / "build" / "arch" / "arm64" / "boot" / "Image",
-        )
-        if path.is_file()
-    ]
-    rootfs = [
-        path.relative_to(runtime_root).as_posix()
-        for path in (runtime_root / "rootfs.cpio", runtime_root / "rootfs.cpio.gz")
-        if path.is_file()
-    ]
-    modules = [
-        path.relative_to(runtime_root).as_posix()
-        for path in sorted(runtime_root.rglob("*.ko"))[:100]
-    ]
-    vmlinux = [
-        path.relative_to(runtime_root).as_posix()
-        for path in (runtime_root / "vmlinux", runtime_root / "build" / "vmlinux")
-        if path.is_file()
-    ]
-    missing = []
-    if not launchers:
-        missing.append("qemu_launcher")
-    if not kernels:
-        missing.append("kernel_image")
-    if not rootfs:
-        missing.append("rootfs_or_initramfs")
-    detected = bool(launchers or kernels or rootfs or modules)
-    return {
-        "detected": detected,
-        "ready": detected and not missing,
-        "launcher_paths": launchers,
-        "kernel_image_paths": kernels,
-        "rootfs_paths": rootfs,
-        "module_paths": modules,
-        "vmlinux_paths": vmlinux,
-        "missing_required": missing if detected else [],
-    }
+    return detect_kernel_qemu_runtime(
+        runtime_root,
+        kernel_image_paths=("Image", "build/arch/arm64/boot/Image"),
+    )
 
 
 def _write_synthetic_runtime(runtime_root: Path) -> None:
@@ -612,20 +574,6 @@ def _read_overlay_manifest(runtime_root: Path) -> dict[str, str]:
     return values
 
 
-def _resolve_git_commit(path: Path) -> str:
-    try:
-        completed = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=path,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-    except OSError:
-        return ""
-    return completed.stdout.strip() if completed.returncode == 0 else ""
-
-
 def _manifest(
     request: dict[str, Any],
     *,
@@ -655,9 +603,7 @@ def _manifest(
         "preset_key": PRESET_KEY,
         "generated_at": datetime.now(UTC).isoformat(),
         "umdk_checkout": str(project_path),
-        "umdk_commit": request["source"]["commit"] or _resolve_git_commit(project_path),
-        "runtime_status": status,
-        "runtime_status_reason": status_reason,
+        "umdk_commit": request["source"]["commit"],
         "build_workspace": str(build_workspace),
         "asset_source": build.asset_source,
         "build_success": build.success,
@@ -734,23 +680,10 @@ def _manifest(
             ],
         },
         "unsupported_capabilities": unsupported,
-        "phase5_guidance": (
-            "必须在准备好的 QEMU overlay runtime 中验证 UMDK PoC，不能在 host 上替代。"
-            "默认使用 scripts/run-poc.sh <guest-command> 将 PoC 命令写入一次性 "
-            "initramfs 并启动 QEMU；需要多文件或自定义 initramfs 时，先用 "
-            "scripts/build-poc-initramfs.sh 生成 rootfs-poc.cpio，再设置 "
-            "BRAINAFK_INITRD_PATH 后运行 start-qemu.sh。host 侧 healthcheck 只证明 "
-            "bundle 布局可用，validated 证据必须来自 guest/QEMU 串口日志、PoC 输出和 "
-            f"runtime artifacts。{AVAILABLE_BINARIES_GUIDANCE}当前环境默认不支持 "
-            "CAM/ASC/Ascend operator 验证；只有 environment_manifest.json 中 "
-            "CAM_STATUS=built 时才可把 CAM 相关路径作为可验证能力。"
-        ),
     }
 
 
 def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
-    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
-        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
     _validate_required_resources()
     project_path = Path(str(request["source"]["path"])).resolve()
     workspace = Path(str(request["workspace"]["path"])).resolve()
@@ -801,10 +734,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         status_reason=status_reason,
         build=build,
     )
-    (runtime_root / "environment_manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    write_runtime_manifest(runtime_root, manifest)
     handle = empty_handle()
     handle.update(
         {
@@ -828,7 +758,6 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         "status_reason": status_reason,
         "summary": build.summary,
         "notes": notes,
-        "source_commit": str(request["source"]["commit"]),
         "runtime": {
             "kind": "local_dir",
             "mode": "dynamic",
@@ -854,6 +783,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             "profile": "umdk-urma-overlay-qemu",
             "labels": ["umdk", "urma", "qemu", "openEuler", "arm64", "kasan"],
             "manifest_path": "environment_manifest.json",
+            "manifest_protocol": RUNTIME_MANIFEST_PROTOCOL,
             "handle": handle,
             "lifecycle": {
                 "isolation": "clone_per_poc",
@@ -871,4 +801,4 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_builder_cli(prepare))
+    raise SystemExit(run_builder_cli(prepare, expected_builder_key=PRESET_KEY))

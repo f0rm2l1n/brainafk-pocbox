@@ -18,9 +18,12 @@ sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from pocbox_builder import (  # noqa: E402
     PROTOCOL_VERSION,
+    RUNTIME_MANIFEST_PROTOCOL,
     builder_env,
+    detect_kernel_qemu_runtime,
     empty_handle,
     prepare_runtime_root,
+    write_runtime_manifest,
     scan_unique_tag_component,
 )
 from pocbox_builder.cli import run_builder_cli  # noqa: E402
@@ -225,51 +228,10 @@ def _run_builder(
 
 
 def _kernel_contract(runtime_root: Path) -> dict[str, object]:
-    launchers = [
-        path.relative_to(runtime_root).as_posix()
-        for path in (runtime_root / "start-qemu.sh", runtime_root / "run-qemu.sh")
-        if path.is_file()
-    ]
-    kernels = [
-        path.relative_to(runtime_root).as_posix()
-        for path in (
-            runtime_root / "bzImage",
-            runtime_root / "build" / "arch" / "x86" / "boot" / "bzImage",
-        )
-        if path.is_file()
-    ]
-    rootfs = [
-        path.relative_to(runtime_root).as_posix()
-        for path in (runtime_root / "rootfs.cpio", runtime_root / "rootfs.cpio.gz")
-        if path.is_file()
-    ]
-    modules = [
-        path.relative_to(runtime_root).as_posix()
-        for path in sorted(runtime_root.rglob("*.ko"))[:100]
-    ]
-    vmlinux = [
-        path.relative_to(runtime_root).as_posix()
-        for path in (runtime_root / "vmlinux", runtime_root / "build" / "vmlinux")
-        if path.is_file()
-    ]
-    missing = []
-    if not launchers:
-        missing.append("qemu_launcher")
-    if not kernels:
-        missing.append("kernel_image")
-    if not rootfs:
-        missing.append("rootfs_or_initramfs")
-    detected = bool(launchers or kernels or rootfs or modules)
-    return {
-        "detected": detected,
-        "ready": detected and not missing,
-        "launcher_paths": launchers,
-        "kernel_image_paths": kernels,
-        "rootfs_paths": rootfs,
-        "module_paths": modules,
-        "vmlinux_paths": vmlinux,
-        "missing_required": missing if detected else [],
-    }
+    return detect_kernel_qemu_runtime(
+        runtime_root,
+        kernel_image_paths=("bzImage", "build/arch/x86/boot/bzImage"),
+    )
 
 
 def _write_synthetic_runtime(runtime_root: Path) -> None:
@@ -347,8 +309,6 @@ def _manifest(
         "source_snapshot_root": str(source_root),
         "project_selected_path": str(project_path),
         "target_subpath": target_subpath,
-        "runtime_status": status,
-        "runtime_status_reason": status_reason,
         "build_mode": "docker",
         "build_workspace": str(build_workspace),
         "builder_image": builder_image,
@@ -454,22 +414,10 @@ def _manifest(
             "kvm_optional": True,
             "max_parallelism": 4,
         },
-        "phase5_guidance": (
-            "Use the container already held by BrainAFK for the current finding lease. Edit and "
-            "rebuild the kernel from `/workspace/code`, treat `/runtime-base` as the read-only "
-            "Linux/QEMU baseline, derive PoC initramfs with "
-            "`/runtime-base/scripts/build-poc-initramfs.sh`, and run QEMU inside the container. "
-            "Prefer socket-driven or network-triggered RxRPC reproducers over guest-only debug "
-            "hooks whenever possible. For RxGK findings, the guest includes loopback setup plus "
-            "deterministic key payloads and `/opt/brainafk/rxgk-lab/bin/rxgk-load-keys`; it does "
-            "not run an in-guest KDC."
-        ),
     }
 
 
 def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
-    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
-        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
     _validate_required_resources()
     project_path = Path(str(request["source"]["path"])).resolve()
     workspace = Path(str(request["workspace"]["path"])).resolve()
@@ -543,10 +491,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         builder_image=builder_image,
         runtime_image=runtime_image,
     )
-    (runtime_root / "environment_manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    write_runtime_manifest(runtime_root, manifest)
     handle = empty_handle()
     handle.update(
         {
@@ -576,7 +521,6 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         "status_reason": status_reason,
         "summary": build.summary,
         "notes": notes,
-        "source_commit": str(request["source"]["commit"]),
         "runtime": {
             "kind": "docker_single",
             "mode": "dynamic",
@@ -597,6 +541,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             "profile": "linux-rxrpc-kasan-qemu",
             "labels": ["linux-kernel", "qemu", "kasan", "rxrpc", "x86_64"],
             "manifest_path": "environment_manifest.json",
+            "manifest_protocol": RUNTIME_MANIFEST_PROTOCOL,
             "handle": handle,
             "lifecycle": {
                 "isolation": "container_per_poc",
@@ -614,4 +559,4 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_builder_cli(prepare))
+    raise SystemExit(run_builder_cli(prepare, expected_builder_key=PRESET_KEY))

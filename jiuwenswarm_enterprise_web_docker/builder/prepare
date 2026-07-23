@@ -18,10 +18,12 @@ sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from pocbox_builder import (  # noqa: E402
     PROTOCOL_VERSION,
+    RUNTIME_MANIFEST_PROTOCOL,
     builder_env,
     docker_build_options,
     empty_handle,
     prepare_runtime_root,
+    write_runtime_manifest,
     scan_unique_tag_component,
     shell_exports,
 )
@@ -50,7 +52,7 @@ RUNTIME_ASSET = {
     "container_path": "/app/jiuwenclaw/jiuwenclaw/web_enterprise/dist",
     "purpose": "enterprise_web_dist",
 }
-PHASE5_GUIDANCE = (
+POC_REQUIREMENTS_MD = (
     "使用 BrainAFK 为当前 lease 持有的企业版容器；不要另行启动或替换容器。"
     "容器把 finding 工作区绑定到 /workspace，设置 "
     "JIUWENCLAW_DATA_DIR=/workspace/jiuwenclaw_data 与 "
@@ -59,7 +61,6 @@ PHASE5_GUIDANCE = (
     "jiuwenclaw-init，再运行 jiuwenclaw-start enterprise，通过回环地址上的 "
     "HTTP/WebSocket 服务交互，并将 reproducer 保存在 /artifacts。"
 )
-POC_REQUIREMENTS_MD = ""
 BUNDLED_RUNTIME_FILES = ("README.md", "preset.yaml", "builder/prepare")
 GENERATED_RUNTIME_FILES = (
     "README.md",
@@ -111,22 +112,6 @@ def _source_settings(request: dict[str, Any]) -> dict[str, str]:
             environment.get("BRAINAFK_NPM") or "https://registry.npmmirror.com"
         ),
     }
-
-
-def _source_commit(source_root: Path, *, self_test: bool, request_commit: str) -> str:
-    if self_test:
-        return request_commit
-    completed = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=source_root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    commit = completed.stdout.strip()
-    if not commit:
-        raise RuntimeError(f"Could not resolve git HEAD for source checkout: {source_root}")
-    return commit
 
 
 def _copy_source(source_root: Path, runtime_root: Path) -> None:
@@ -548,7 +533,7 @@ def _validate(runtime_root: Path) -> tuple[bool, bool, bool, str]:
 def _write_manifest(
     request: dict[str, Any],
     runtime_root: Path,
-    source_commit: str,
+    scan_commit: str,
     image_tag: str,
     base_image_tag: str,
     patches: list[dict[str, str]],
@@ -578,7 +563,7 @@ def _write_manifest(
                 "host_source": "workspace",
                 "host_subpath": "code",
                 "container_path": "/app/jiuwenclaw",
-                "purpose": "session_source_checkout",
+                "purpose": "session_source_input",
                 "read_only": False,
             },
             {
@@ -615,9 +600,7 @@ def _write_manifest(
         "environment_id": request["execution"]["environment_id"],
         "preset_key": PRESET_KEY,
         "generated_at": datetime.now(UTC).isoformat(),
-        "project_commit": source_commit,
-        "runtime_status": "ready" if ready else "failed",
-        "runtime_status_reason": reason,
+        "project_commit": scan_commit,
         "build_mode": "docker",
         "build_success": ready,
         "image_tag": image_tag,
@@ -662,9 +645,9 @@ def _write_manifest(
             "workspace_root": "/workspace",
             "artifacts_root": "/artifacts",
         },
-        "source_checkout": {
+        "source_input": {
             "path": str(runtime_root / "code"),
-            "commit": source_commit,
+            "commit": scan_commit,
         },
         "evidence_paths": {
             "artifacts_dir": str(runtime_root / "artifacts"),
@@ -685,17 +668,11 @@ def _write_manifest(
             "startup_sequence_required": True,
             "service_helper_initializes_workspace": True,
         },
-        "phase5_guidance": PHASE5_GUIDANCE,
     }
-    (runtime_root / "environment_manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    write_runtime_manifest(runtime_root, manifest)
 
 
 def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
-    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
-        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
     source_root = Path(str(request["source"]["path"])).expanduser().resolve()
     if not source_root.is_dir():
         raise FileNotFoundError(f"JiuwenSwarm source checkout is not a directory: {source_root}")
@@ -703,11 +680,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         _prepare_self_test_source(source_root)
     _validate_assets(source_root)
     _assert_files(PRESET_ROOT, BUNDLED_RUNTIME_FILES, "JiuwenSwarm preset bundle")
-    source_commit = _source_commit(
-        source_root,
-        self_test=self_test,
-        request_commit=str(request["source"]["commit"]),
-    )
+    scan_commit = str(request["source"]["commit"])
     runtime_root = prepare_runtime_root(request)
     _copy_source(source_root, runtime_root)
     _validate_assets(runtime_root / "code")
@@ -718,7 +691,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
     )
     tag_request = {
         **request,
-        "source": {**request["source"], "commit": source_commit},
+        "source": {**request["source"], "commit": scan_commit},
     }
     tag = scan_unique_tag_component(tag_request)
     image_tag = f"brainafk-jiuwenswarm-enterprise-{tag}:prepared"
@@ -743,7 +716,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
     _write_manifest(
         request,
         runtime_root,
-        source_commit,
+        scan_commit,
         image_tag,
         base_image_tag,
         patches,
@@ -771,7 +744,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         managed_runtime = manifest.get("managed_runtime", {})
         if manifest.get("preset_key") != PRESET_KEY:
             raise ValueError("JiuwenSwarm self-test manifest has the wrong preset key")
-        if manifest.get("project_commit") != source_commit:
+        if manifest.get("project_commit") != scan_commit:
             raise ValueError("JiuwenSwarm self-test manifest lost the source commit")
         if not managed_runtime.get("target_command", "").endswith(
             "exec jiuwenclaw-start enterprise"
@@ -814,7 +787,6 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             "复用项目自带 Dockerfile.web / Dockerfile.claw.base 构建链路。",
             "已导出 enterprise dist，并验证 HTTP 与 /ws 服务边界。",
         ],
-        "source_commit": source_commit,
         "runtime": {
             "kind": "docker_single",
             "mode": "dynamic",
@@ -830,6 +802,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             ],
             "poc_requirements_md": POC_REQUIREMENTS_MD,
             "manifest_path": "environment_manifest.json",
+            "manifest_protocol": RUNTIME_MANIFEST_PROTOCOL,
             "handle": handle,
             "lifecycle": {
                 "isolation": "container_per_poc",
@@ -846,7 +819,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             },
             "kernel_qemu_runtime": {},
             "extensions": {
-                "source_checkout": {"path": str(source_root), "commit": source_commit},
+                "source_input": {"path": str(source_root), "commit": scan_commit},
                 "image_tag": image_tag,
             },
         },
@@ -854,4 +827,4 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_builder_cli(prepare))
+    raise SystemExit(run_builder_cli(prepare, expected_builder_key=PRESET_KEY))
