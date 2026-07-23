@@ -3,7 +3,8 @@
 ## 提交一个新 preset
 
 1. Fork 本仓库并创建功能分支。
-2. 复制 `example_local_http/`，将目录名和 `preset_key` 改为稳定、唯一的名称。
+2. 复制 `examples/example_local_http/` 到仓库一级，将目录名和 `preset_key`
+   改为稳定、唯一的名称。
 3. 填写 `preset.yaml`、环境使用指南和 builder 所需资源。
 4. 在本地运行 manifest 校验和适合该资源的最小 smoke test。
 5. 发起 Pull Request，并说明环境能力、限制、资源来源和安全需求。
@@ -16,6 +17,8 @@
 - `preset.yaml`，并通过 `schemas/preset.schema.json` 校验。
 - 环境说明，说明环境能做什么、不能做什么和如何收集证据。
 - builder 准备 runtime 所需的 Dockerfile、compose、脚本或其它资源。
+- 如 variant 需要复现辅助能力，在 preset 自己的 `skills/` 下提交标准 skill
+  目录，并在该 variant 的 `skills` 中完整列出。
 - 至少一个可以在隔离环境中运行的 smoke test 路径。
 - 所有第三方文件、镜像和二进制资产的来源及许可证信息。
 - 所需网络、特权、设备、端口、磁盘和外部服务的明确声明。
@@ -28,6 +31,8 @@
 - 脚本必须使用 builder 提供的受控目录，不得清理仓库根目录或用户目录。
 - 清理脚本必须幂等，只能释放当前 preset 创建的资源。
 - 缺少必需能力时应返回非零退出码并给出原因，不能伪造成功状态。
+- 环境 skill 只能补充 PoC 和 repair 回归验证，不得把环境专属指令扩散到
+  prepare、hunt/audit、普通 verify 或 report。
 
 外部贡献脚本属于不可信代码。PR CI 只能运行在无秘密、临时、隔离的 runner 上，
 不得直接运行在生产或长期自托管节点上。

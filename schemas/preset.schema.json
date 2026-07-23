@@ -61,6 +61,13 @@
           },
           "builder_preset_key": {
             "$ref": "#/$defs/key"
+          },
+          "skills": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/skillPath"
+            }
           }
         }
       }
@@ -80,7 +87,10 @@
     "nonEmptyString": {
       "type": "string",
       "minLength": 1
+    },
+    "skillPath": {
+      "type": "string",
+      "pattern": "^skills/[a-z][a-z0-9-]{2,63}$"
     }
   }
 }
-

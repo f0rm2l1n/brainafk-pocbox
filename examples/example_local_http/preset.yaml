@@ -5,10 +5,17 @@ exposure: hidden
 description: >-
   一个只依赖 Python 标准库的本地 HTTP 示例，用于验证 PocBox 目录、manifest 和运行资源。
 variants:
-  - variant_key: default
-    display_name: Local HTTP
-    description: 在随机 loopback 端口启动示例 HTTP 服务。
+  - variant_key: guided
+    display_name: Local HTTP + Skills
+    description: 启动示例 HTTP 服务，并附带复现和证据收集 skills。
     default: true
+    skills:
+      - skills/example-local-http-reproduce
+      - skills/example-local-http-collect-evidence
+  - variant_key: bare
+    display_name: Local HTTP
+    description: 启动示例 HTTP 服务，不附带环境 skills。
+    skills: []
 phase2_guidance: |
   这是用于验证 PocBox catalog 和资源布局的示例，不面向真实漏洞验证。
   对应 BrainAFK builder 应把 runtime/server.py 复制到扫描专属 runtime，在 loopback

@@ -27,9 +27,9 @@ Preset 直接放在仓库一级。未来本仓库作为
 
 ## 示例
 
-[`example_local_http`](example_local_http/) 是一个不依赖 Docker 和外网的最小
+[`example_local_http`](examples/example_local_http/) 是一个不依赖 Docker 和外网的最小
 示例 preset。它包含两个 BrainAFK 都能读取的 manifest、环境说明和一个可独立
-自检的运行资源。
+自检的运行资源，并展示由 variant 选择多个 PoC/repair 环境 skills。
 
 示例设置为 `hidden`，不会出现在普通用户的公开 preset 列表中。
 
@@ -46,7 +46,7 @@ deterministic preset。本仓库中的新目录可以被 catalog 解析，但在
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python scripts/validate_presets.py
-.venv/bin/python example_local_http/runtime/server.py --self-test
+.venv/bin/python examples/example_local_http/runtime/server.py --self-test
 ```
 
 当前环境如果已经安装 PyYAML 和 jsonschema，也可以直接使用 `python3`。
@@ -57,6 +57,7 @@ python3 -m venv .venv
 
 - [贡献指南](CONTRIBUTING.md)
 - [Preset 格式](docs/preset-format.md)
+- [环境 Skills](docs/environment-skills.md)
 - [合入与发布流程](docs/release-workflow.md)
 
 Preset 合入本仓库不等于立刻上线。它还需要经过 PocBox 发布、BrainAFK

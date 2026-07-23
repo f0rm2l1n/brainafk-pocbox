@@ -16,6 +16,8 @@ PR
 
 客户 fork 本仓库，提交 manifest、资源、脚本、指南和测试。CI 完成 schema、
 安全基线和 smoke test；维护者完成安全、许可证和兼容性审核后合入。
+Variant 引用的环境 skills 与 preset 一起审核和发布，不单独形成可漂移的 skill
+版本。
 
 合入本身不触发生产部署。维护者发布不可变的 PocBox revision，并记录 commit、
 catalog digest 和已验证的 BrainAFK 版本。

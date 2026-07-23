@@ -29,5 +29,8 @@ jobs:
       - name: Validate manifests
         run: python scripts/validate_presets.py
 
+      - name: Test validator
+        run: python -m pytest -q
+
       - name: Self-test example resource
-        run: python example_local_http/runtime/server.py --self-test
+        run: python examples/example_local_http/runtime/server.py --self-test
