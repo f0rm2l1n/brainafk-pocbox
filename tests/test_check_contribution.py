@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 
@@ -7,6 +8,33 @@ import jsonschema
 
 from pocbox_builder import empty_handle
 from scripts.check_contribution import check_production_builders
+
+
+def test_tests_and_gates_do_not_bind_production_preset_keys() -> None:
+    """Keep conformance checks independent from the current asset catalog."""
+
+    repository_root = Path(__file__).resolve().parents[1]
+    production_keys = {
+        path.parent.name for path in repository_root.glob("*/preset.yaml")
+    }
+    violations: list[str] = []
+    for source_root in (repository_root / "tests", repository_root / "scripts"):
+        for source_path in sorted(source_root.glob("*.py")):
+            tree = ast.parse(source_path.read_text(encoding="utf-8"))
+            bound_keys = {
+                node.value
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and node.value in production_keys
+            }
+            if bound_keys:
+                violations.append(
+                    f"{source_path.relative_to(repository_root)}: "
+                    + ", ".join(sorted(bound_keys))
+                )
+
+    assert violations == []
 
 
 def test_contribution_gate_requires_builder_for_production_preset(
