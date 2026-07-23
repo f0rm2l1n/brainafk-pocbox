@@ -1,0 +1,295 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://brainafk.dev/schemas/pocbox/prepare-result.schema.json",
+  "title": "PocBox prepare result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "status",
+    "status_reason",
+    "summary",
+    "notes",
+    "source_commit",
+    "runtime"
+  ],
+  "properties": {
+    "protocol_version": {"const": "pocbox.prepare.v1"},
+    "status": {"enum": ["ready", "failed"]},
+    "status_reason": {"type": "string"},
+    "summary": {"type": "string", "minLength": 1},
+    "notes": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "source_commit": {"type": "string"},
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "mode",
+        "readme_md",
+        "poc_requirements_md",
+        "profile",
+        "labels",
+        "manifest_path",
+        "handle",
+        "lifecycle",
+        "healthcheck",
+        "kernel_qemu_runtime",
+        "extensions"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "local_dir",
+            "docker_single",
+            "docker_compose",
+            "dockerfile",
+            "ssh_service",
+            "guidance_text"
+          ]
+        },
+        "mode": {"enum": ["static", "dynamic", "hybrid"]},
+        "readme_md": {"type": "string"},
+        "poc_requirements_md": {"type": "string"},
+        "profile": {"type": "string"},
+        "labels": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string"}
+        },
+        "manifest_path": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+        },
+        "handle": {"$ref": "#/$defs/handle"},
+        "lifecycle": {"$ref": "#/$defs/lifecycle"},
+        "healthcheck": {"type": "object"},
+        "kernel_qemu_runtime": {"type": "object"},
+        "extensions": {"type": "object"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "local_dir"}}},
+          "then": {
+            "properties": {
+              "handle": {
+                "properties": {
+                  "path": {"minLength": 1}
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"const": "docker_single"}}},
+          "then": {
+            "properties": {
+              "handle": {
+                "properties": {
+                  "docker": {
+                    "properties": {
+                      "reference_type": {"enum": ["image", "container"]},
+                      "reference": {"minLength": 1}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"const": "docker_compose"}}},
+          "then": {
+            "properties": {
+              "handle": {
+                "properties": {
+                  "compose_file": {"minLength": 1},
+                  "project_dir": {"minLength": 1}
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"const": "dockerfile"}}},
+          "then": {
+            "properties": {
+              "handle": {
+                "properties": {
+                  "dockerfile_path": {"minLength": 1},
+                  "docker_build_context": {"minLength": 1}
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"const": "ssh_service"}}},
+          "then": {
+            "properties": {
+              "handle": {
+                "properties": {
+                  "ssh": {
+                    "properties": {
+                      "alias": {"minLength": 1},
+                      "remote_root": {"minLength": 1}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"const": "guidance_text"}}},
+          "then": {
+            "properties": {
+              "handle": {
+                "properties": {
+                  "guidance_text": {"minLength": 1}
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "port": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "container_port",
+        "host_port",
+        "protocol",
+        "description",
+        "service"
+      ],
+      "properties": {
+        "container_port": {"type": ["integer", "null"], "minimum": 1, "maximum": 65535},
+        "host_port": {"type": ["integer", "null"], "minimum": 1, "maximum": 65535},
+        "protocol": {"type": "string"},
+        "description": {"type": "string"},
+        "service": {"type": "string"}
+      }
+    },
+    "relation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_service", "target_service", "relation", "description"],
+      "properties": {
+        "source_service": {"type": "string"},
+        "target_service": {"type": "string"},
+        "relation": {"type": "string"},
+        "description": {"type": "string"}
+      }
+    },
+    "handle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "guidance_text",
+        "ssh",
+        "docker",
+        "dockerfile_path",
+        "docker_build_context",
+        "docker_build_target",
+        "docker_build_args",
+        "compose_file",
+        "project_dir",
+        "workspace_dir",
+        "code_path",
+        "copyable",
+        "reusable",
+        "services",
+        "ports",
+        "service_relations",
+        "notes"
+      ],
+      "properties": {
+        "path": {"type": "string"},
+        "guidance_text": {"type": "string"},
+        "ssh": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "alias",
+            "remote_root",
+            "env_script",
+            "healthcheck_command",
+            "scratch_root"
+          ],
+          "properties": {
+            "alias": {"type": "string"},
+            "remote_root": {"type": "string"},
+            "env_script": {"type": "string"},
+            "healthcheck_command": {"type": "string"},
+            "scratch_root": {"type": "string"}
+          }
+        },
+        "docker": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reference_type", "reference"],
+          "properties": {
+            "reference_type": {"enum": ["", "image", "container"]},
+            "reference": {"type": "string"}
+          }
+        },
+        "dockerfile_path": {"type": "string"},
+        "docker_build_context": {"type": "string"},
+        "docker_build_target": {"type": "string"},
+        "docker_build_args": {
+          "type": "object",
+          "additionalProperties": {"type": "string"}
+        },
+        "compose_file": {"type": "string"},
+        "project_dir": {"type": "string"},
+        "workspace_dir": {"type": "string"},
+        "code_path": {"type": "string"},
+        "copyable": {"type": ["boolean", "null"]},
+        "reusable": {"type": ["boolean", "null"]},
+        "services": {
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "ports": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/port"}
+        },
+        "service_relations": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/relation"}
+        },
+        "notes": {"type": "string"}
+      }
+    },
+    "lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "isolation",
+        "clone_strategy",
+        "max_parallelism",
+        "clone_root_dir",
+        "init_policy",
+        "reset_policy"
+      ],
+      "properties": {
+        "isolation": {
+          "enum": ["shared", "serial_shared", "clone_per_poc", "container_per_poc"]
+        },
+        "clone_strategy": {"enum": ["none", "copy_dir", "snapshot", "manual"]},
+        "max_parallelism": {"type": "integer", "minimum": 1},
+        "clone_root_dir": {"type": "string"},
+        "init_policy": {"enum": ["reuse_existing", "fresh_runtime"]},
+        "reset_policy": {"enum": ["none", "discard_runtime", "manual_reset"]}
+      }
+    }
+  }
+}

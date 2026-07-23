@@ -1,7 +1,7 @@
 # Preset 格式
 
-本仓库采用 `brainafk` 和 `brainafk-next` 当前共同支持的 preset 格式，不另外定义
-执行协议。两个消费端都会扫描：
+本仓库维护 preset catalog 格式，并为确定性环境定义版本化
+`pocbox.prepare.v1` 执行协议。消费端扫描：
 
 ```text
 resources/environment_presets/<preset_key>/preset.yaml
@@ -13,11 +13,14 @@ resources/environment_presets/<preset_key>/preset.yaml
 <preset_key>/
   preset.yaml
   README.md
+  builder/
+    prepare
   runtime/
+  skills/
   recipe/
 ```
 
-`runtime/` 和 `recipe/` 都是可选目录，由对应 BrainAFK builder 按需读取。
+`builder/`、`runtime/`、`skills/` 和 `recipe/` 均由 manifest 按需声明或使用。
 
 ## Manifest 字段
 
@@ -28,6 +31,9 @@ preset_key: my_project_docker
 display_name: My Project
 category: 用户态
 exposure: hidden
+builder:
+  protocol: pocbox.prepare.v1
+  entrypoint: builder/prepare
 variants:
   - variant_key: default
     display_name: Docker
@@ -49,6 +55,8 @@ phase2_guidance: |
 - `description`：catalog 中的简短说明；为空时两个消费端都会拒绝载入。
 - `phase2_guidance`：环境准备约束。`brainafk` 直接读取该字段，
   `brainafk-next` 也兼容该字段，因此本仓库统一使用这个名称。
+- `builder`：可选的确定性准备入口；当前协议固定为 `pocbox.prepare.v1`，entrypoint
+  必须是 preset 目录内可执行、非符号链接的相对路径。
 - `variants`：可选运行面。未填写时两个消费端都会生成一个 `default` variant；
   显式填写时最多只能有一个默认项。
 - `builder_preset_key`：仅在某个 variant 复用另一个已注册 builder 时填写。
@@ -62,15 +70,39 @@ phase2_guidance: |
 
 ## 当前执行边界
 
-Manifest 只负责 catalog 和 variant 解析，不会自动执行 `runtime/` 下的脚本。
-两个 BrainAFK 当前都会把最终的 `builder_preset_key` 交给各自主仓库中的静态
-`preset_builders.registry`。如果 registry 没有该 key，扫描部署阶段会报
-`unknown deterministic environment preset`。
+Manifest 负责 catalog、variant 和可选 builder 声明。BrainAFK 启动、列出 catalog
+或用户选择 variant 时不会执行 builder；只有扫描进入 Phase 2 且 resolver 选择
+`materialize_runtime + preset_builder` 时，通用 adapter 才会调用：
 
-因此当前贡献分为两类：
+```text
+builder/prepare --request <request.json> --result <result.json>
+```
+
+贡献分为两类：
 
 1. 已有 builder 的资源或 variant 更新，可以只修改本仓库并更新 submodule。
-2. 全新的执行类型，需要 BrainAFK 维护者先在两个消费端接入 builder。
+2. 全新的执行类型，在本仓库实现 `pocbox.prepare.v1` builder，并通过
+   `scripts/check_contribution.py`；不再为新 key 增加 BrainAFK 私有 registry。
 
-未来如果 BrainAFK 提供通用 scripted adapter，应由 BrainAFK 定义版本化执行协议；
-本仓库再按照该正式协议扩展 manifest，避免提前维护一套无人消费的字段。
+所有 production preset 都必须声明该协议。消费端只维护通用 adapter，不接受按
+preset key 新增私有 Python registry 分支。
+
+`runtime.poc_requirements_md` 是 builder result 的必填字段，用于把环境特有的 PoC
+安全边界和证据要求传递给 Phase5/repair；没有额外要求时显式返回空字符串。
+
+Request 只携带 preset/variant 身份、源码与 workspace 路径、用户提供的
+`preset_hint_text`，以及平台统一的构建源配置。`preset.key` 是用户选择的产品
+preset，`preset.builder_key` 是实际执行的 builder；variant 复用 builder 时两者
+不得混为一谈。这样 skills 和其它附件始终归属于产品 preset/variant。
+
+External bundle 和平台 Docker 配额不属于 PocBox 协议：前者由 BrainAFK 核心物化，
+后者由 managed runtime 统一控制。
+
+Builder 如需平台管理员提供运维覆盖，只读取
+`BRAINAFK_POCBOX_BUILDER_` 命名空间；具体变量由对应 preset 文档定义。BrainAFK
+adapter 不维护 preset 专属白名单。普通用户输入应优先通过
+`inputs.preset_hint_text` 中的明确 `KEY=value` 约定传入。
+
+Result 中会影响 BrainAFK 行为的字段必须显式建模，例如
+`kernel_qemu_runtime`。`extensions` 只用于 PocBox 自有的附加诊断信息，消费端会把
+它放进 `pocbox.extensions` 命名空间，不允许它覆盖 BrainAFK metadata。

@@ -1,0 +1,614 @@
+#!/usr/bin/env python3
+"""Prepare the source-built openJiuwen Studio Docker Compose runtime."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from pocbox_builder import (  # noqa: E402
+    PROTOCOL_VERSION,
+    builder_env,
+    docker_build_options,
+    empty_handle,
+    prepare_runtime_root,
+    scan_unique_tag_component,
+)
+from pocbox_builder.cli import run_builder_cli  # noqa: E402
+
+
+PRESET_KEY = "openjiuwen_studio_docker_compose"
+PRESET_ROOT = Path(__file__).resolve().parents[1]
+BUILD_TIMEOUT_SECONDS = 7200
+REQUIRED_SOURCE_PATHS = (
+    "scripts/.env.deploy.default",
+    "scripts/build.sh",
+    "scripts/conf/docker-jiuwen.template.yml",
+    "scripts/conf/docker-plugin.template.yml",
+    "scripts/conf/docker-sandbox.template.yml",
+    "docker/Dockerfile.base",
+    "docker/Dockerfile.server",
+    "docker/Dockerfile.plugin",
+    "docker/Dockerfile.sandbox-gateway",
+    "docker/Dockerfile.sandbox-server",
+    "docker/Dockerfile.web",
+    "backend/pyproject.toml",
+)
+SERVICES = [
+    "mysql",
+    "backend",
+    "frontend",
+    "plugin-server",
+    "sandbox-gateway",
+    "sandbox-server",
+]
+PORTS = [
+    {
+        "service": "mysql",
+        "container_port": 3306,
+        "host_port": None,
+        "protocol": "tcp",
+        "description": "MySQL 数据库；宿主机端口动态分配。",
+    },
+    {
+        "service": "backend",
+        "container_port": 8000,
+        "host_port": None,
+        "protocol": "tcp",
+        "description": "Studio 后端 API；健康检查端点为 /api/health。",
+    },
+    {
+        "service": "frontend",
+        "container_port": 3001,
+        "host_port": None,
+        "protocol": "tcp",
+        "description": "Studio HTTPS 前端。",
+    },
+    {
+        "service": "plugin-server",
+        "container_port": 8185,
+        "host_port": None,
+        "protocol": "tcp",
+        "description": "Plugin 服务；健康检查端点为 /system/health。",
+    },
+    {
+        "service": "sandbox-gateway",
+        "container_port": 8188,
+        "host_port": None,
+        "protocol": "tcp",
+        "description": "Sandbox gateway；健康检查端点为 /health。",
+    },
+    {
+        "service": "sandbox-server",
+        "container_port": 5001,
+        "host_port": None,
+        "protocol": "tcp",
+        "description": "Sandbox server；健康检查端点为 /health。",
+    },
+]
+RELATIONS = [
+    {
+        "source_service": "backend",
+        "target_service": "mysql",
+        "relation": "database",
+        "description": "后端将 Studio 数据存储在 MySQL 中。",
+    },
+    {
+        "source_service": "frontend",
+        "target_service": "backend",
+        "relation": "http_api",
+        "description": "前端通过 HTTP 调用后端 API。",
+    },
+    {
+        "source_service": "backend",
+        "target_service": "plugin-server",
+        "relation": "plugin_api",
+        "description": "启用后，后端可以调用 plugin 服务。",
+    },
+    {
+        "source_service": "backend",
+        "target_service": "sandbox-gateway",
+        "relation": "sandbox_api",
+        "description": "后端可以调用 sandbox gateway 执行代码。",
+    },
+    {
+        "source_service": "sandbox-gateway",
+        "target_service": "sandbox-server",
+        "relation": "sandbox_worker",
+        "description": "Sandbox gateway 会把代码执行请求分发到这个 worker。",
+    },
+]
+POC_REQUIREMENTS_MD = ""
+BUNDLED_RUNTIME_FILES = (
+    "runtime/README.md",
+    "runtime/compose.yaml",
+    "runtime/scripts/health-check.sh",
+    "runtime/scripts/start-stack.sh",
+    "runtime/scripts/stop-stack.sh",
+)
+GENERATED_RUNTIME_FILES = (
+    ".env.runtime.example",
+    "README.md",
+    "compose.yaml",
+    "environment_manifest.json",
+    "scripts/health-check.sh",
+    "scripts/start-stack.sh",
+    "scripts/stop-stack.sh",
+)
+BUILD_SOURCE_DEFAULTS = {
+    "BRAINAFK_APT_UBUNTU": "https://repo.huaweicloud.com/ubuntu",
+    "BRAINAFK_APT_UBUNTU_PORTS": "https://repo.huaweicloud.com/ubuntu-ports",
+    "BRAINAFK_APT_DEBIAN": "https://repo.huaweicloud.com/debian",
+    "BRAINAFK_APT_DEBIAN_SECURITY": "https://repo.huaweicloud.com/debian-security",
+    "BRAINAFK_PIP": "https://pypi.tuna.tsinghua.edu.cn/simple",
+    "BRAINAFK_PIP_TRUSTED_HOST": "pypi.tuna.tsinghua.edu.cn",
+    "BRAINAFK_NPM": "https://registry.npmmirror.com",
+    "BRAINAFK_GO": "",
+}
+
+
+def _assert_files(root: Path, relative_paths: tuple[str, ...], label: str) -> None:
+    missing = [path for path in relative_paths if not (root / path).is_file()]
+    if missing:
+        raise FileNotFoundError(f"{label} is missing required files: {', '.join(missing)}")
+
+
+def _prepare_self_test_source(source_root: Path) -> None:
+    for relative in REQUIRED_SOURCE_PATHS:
+        path = source_root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        content = (
+            '[project]\nversion = "self-test"\n'
+            if relative == "backend/pyproject.toml"
+            else "FROM scratch\n"
+            if relative.startswith("docker/Dockerfile.")
+            else "# self-test\n"
+        )
+        path.write_text(content, encoding="utf-8")
+
+
+def _build_source_environment(request: dict[str, Any]) -> dict[str, str]:
+    settings = request.get("settings")
+    build_sources = settings.get("build_sources") if isinstance(settings, dict) else {}
+    supplied = build_sources.get("environment") if isinstance(build_sources, dict) else {}
+    if not isinstance(supplied, dict):
+        supplied = {}
+    return {
+        key: str(supplied.get(key) or default)
+        for key, default in BUILD_SOURCE_DEFAULTS.items()
+        if supplied.get(key) or default
+    }
+
+
+def _source_commit(source_root: Path, *, self_test: bool, request_commit: str) -> str:
+    if self_test:
+        return request_commit
+    completed = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=source_root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    commit = completed.stdout.strip()
+    if not commit:
+        raise RuntimeError(f"Could not resolve git HEAD for source checkout: {source_root}")
+    return commit
+
+
+def _validate_source(source_root: Path) -> None:
+    missing = [path for path in REQUIRED_SOURCE_PATHS if not (source_root / path).exists()]
+    if missing:
+        raise FileNotFoundError(
+            "openJiuwen source checkout is missing required preset inputs: "
+            + ", ".join(missing)
+        )
+
+
+def _backend_version(source_root: Path) -> str:
+    for raw_line in (source_root / "backend" / "pyproject.toml").read_text(
+        encoding="utf-8"
+    ).splitlines():
+        line = raw_line.strip()
+        if line.startswith("version = "):
+            return line.split("=", 1)[1].strip().strip('"')
+    raise RuntimeError(
+        f"Could not resolve backend version from {source_root / 'backend/pyproject.toml'}"
+    )
+
+
+def _targets(
+    request: dict[str, Any],
+    source_root: Path,
+    source_commit: str,
+) -> list[dict[str, Any]]:
+    tag_request = {
+        **request,
+        "source": {**request["source"], "commit": source_commit},
+    }
+    tag = scan_unique_tag_component(tag_request)
+    environment = _build_source_environment(request)
+    base_image = f"brainafk/openjiuwen-studio-base:{tag}"
+    common_python_args = {
+        "BASE_IMAGE": base_image,
+        "INDEX_URL": environment["BRAINAFK_PIP"],
+        "TRUSTED_HOST": environment["BRAINAFK_PIP_TRUSTED_HOST"],
+    }
+    return [
+        {
+            "name": "OPENJIUWEN_BASE_IMAGE",
+            "service": "base",
+            "image_ref": base_image,
+            "dockerfile": "docker/Dockerfile.base",
+            "build_args": {},
+        },
+        {
+            "name": "OPENJIUWEN_BACKEND_IMAGE",
+            "service": "backend",
+            "image_ref": f"brainafk/openjiuwen-studio-backend:{tag}",
+            "dockerfile": "docker/Dockerfile.server",
+            "build_args": {
+                **common_python_args,
+                "VERSION": _backend_version(source_root),
+            },
+        },
+        {
+            "name": "OPENJIUWEN_FRONTEND_IMAGE",
+            "service": "frontend",
+            "image_ref": f"brainafk/openjiuwen-studio-frontend:{tag}",
+            "dockerfile": "docker/Dockerfile.web",
+            "build_args": {},
+        },
+        {
+            "name": "OPENJIUWEN_PLUGIN_IMAGE",
+            "service": "plugin-server",
+            "image_ref": f"brainafk/openjiuwen-studio-plugin-server:{tag}",
+            "dockerfile": "docker/Dockerfile.plugin",
+            "build_args": dict(common_python_args),
+        },
+        {
+            "name": "OPENJIUWEN_SANDBOX_GATEWAY_IMAGE",
+            "service": "sandbox-gateway",
+            "image_ref": f"brainafk/openjiuwen-studio-sandbox-gateway:{tag}",
+            "dockerfile": "docker/Dockerfile.sandbox-gateway",
+            "build_args": dict(common_python_args),
+        },
+        {
+            "name": "OPENJIUWEN_SANDBOX_SERVER_IMAGE",
+            "service": "sandbox-server",
+            "image_ref": f"brainafk/openjiuwen-studio-sandbox-server:{tag}",
+            "dockerfile": "docker/Dockerfile.sandbox-server",
+            "build_args": dict(common_python_args),
+        },
+    ]
+
+
+def _dockerfile_preamble() -> list[str]:
+    return [
+        "ARG BRAINAFK_APT_UBUNTU",
+        "ARG BRAINAFK_APT_UBUNTU_PORTS",
+        "ARG BRAINAFK_APT_DEBIAN",
+        "ARG BRAINAFK_APT_DEBIAN_SECURITY",
+        "ARG BRAINAFK_DNF_BASEURL",
+        "ARG BRAINAFK_PIP",
+        "ARG BRAINAFK_PIP_TRUSTED_HOST",
+        "ARG BRAINAFK_NPM",
+        "ARG BRAINAFK_GO",
+        "ENV PIP_INDEX_URL=${BRAINAFK_PIP}",
+        "ENV PIP_TRUSTED_HOST=${BRAINAFK_PIP_TRUSTED_HOST}",
+        "ENV npm_config_registry=${BRAINAFK_NPM}",
+        "ENV GOPROXY=${BRAINAFK_GO}",
+    ]
+
+
+def _patched_dockerfile(source_path: Path, output_path: Path) -> None:
+    text = source_path.read_text(encoding="utf-8")
+    text = text.replace(
+        "rm -f /etc/apt/sources.list &&",
+        "rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources "
+        "/etc/apt/sources.list.d/*.list &&",
+    )
+    text = text.replace(
+        "http://mirrors.aliyun.com/debian-security/",
+        "${BRAINAFK_APT_DEBIAN_SECURITY}/",
+    )
+    text = text.replace(
+        "http://mirrors.aliyun.com/debian/", "${BRAINAFK_APT_DEBIAN}/"
+    )
+    lines: list[str] = []
+    for line in text.splitlines():
+        lines.append(line)
+        if line.lstrip().startswith("FROM "):
+            lines.extend(_dockerfile_preamble())
+    output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _run_builds(
+    request: dict[str, Any],
+    source_root: Path,
+    runtime_root: Path,
+    targets: list[dict[str, Any]],
+) -> tuple[bool, str]:
+    timeout = int(
+        builder_env("OPENJIUWEN_BUILD_TIMEOUT_SECONDS")
+        or BUILD_TIMEOUT_SECONDS
+    )
+    log_path = runtime_root / "logs" / "build-openjiuwen-studio-images.log"
+    with tempfile.TemporaryDirectory(prefix="pocbox-openjiuwen-dockerfiles-") as tmp:
+        output_root = Path(tmp)
+        with log_path.open("w", encoding="utf-8", errors="replace") as log:
+            for target in targets:
+                patched = output_root / target["dockerfile"].replace("/", "__")
+                _patched_dockerfile(source_root / target["dockerfile"], patched)
+                command = [
+                    "docker",
+                    "build",
+                    *docker_build_options(request),
+                    "-t",
+                    target["image_ref"],
+                    "-f",
+                    str(patched),
+                ]
+                for key, value in target["build_args"].items():
+                    command.extend(["--build-arg", f"{key}={value}"])
+                command.append(str(source_root))
+                log.write("$ " + " ".join(command) + "\n")
+                log.flush()
+                try:
+                    completed = subprocess.run(
+                        command,
+                        cwd=source_root,
+                        text=True,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        timeout=timeout,
+                        check=False,
+                    )
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    return False, f"openJiuwen 镜像 {target['name']} 构建执行失败：{exc}"
+                if completed.returncode:
+                    return (
+                        False,
+                        f"openJiuwen 镜像 {target['name']} 构建失败；见 {log_path}",
+                    )
+    return True, ""
+
+
+def _write_env(runtime_root: Path, images: dict[str, str]) -> None:
+    lines = [
+        "# scripts/start-stack.sh writes .env.runtime with unique ports per runtime copy.",
+        "# Generated by the PocBox source-build preset materializer.",
+        *(f"{key}={value}" for key, value in sorted(images.items())),
+    ]
+    (runtime_root / ".env.runtime.example").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8"
+    )
+
+
+def _write_manifest(
+    request: dict[str, Any],
+    runtime_root: Path,
+    source_root: Path,
+    source_commit: str,
+    targets: list[dict[str, Any]],
+    images: dict[str, str],
+    ready: bool,
+    reason: str,
+) -> None:
+    source_targets = [
+        {
+            "service": target["service"],
+            "image_key": target["name"],
+            "dockerfile": target["dockerfile"],
+            "context": ".",
+            "build_args": target["build_args"],
+        }
+        for target in targets
+        if target["service"] != "base"
+    ]
+    manifest = {
+        "schema_version": 1,
+        "environment": PRESET_KEY,
+        "preset_key": PRESET_KEY,
+        "environment_id": request["execution"]["environment_id"],
+        "generated_at": datetime.now(UTC).isoformat(),
+        "project_commit": source_commit,
+        "runtime_status": "ready" if ready else "failed",
+        "runtime_status_reason": reason,
+        "build_success": ready,
+        "build_status_reason": reason,
+        "version_fidelity": (
+            "The selected source checkout path, resolved git HEAD, and built image refs "
+            "are the authoritative version contract for phase5."
+        ),
+        "entrypoints": [
+            {"name": "start_stack", "kind": "script", "path": "scripts/start-stack.sh"},
+            {"name": "stop_stack", "kind": "script", "path": "scripts/stop-stack.sh"},
+            {"name": "health_check", "kind": "script", "path": "scripts/health-check.sh"},
+        ],
+        "capabilities": {
+            "docker_compose": True,
+            "dynamic_host_ports": True,
+            "phase5_parallel_clone_copy": True,
+            "plugin_service": True,
+            "sandbox_gateway": True,
+            "milvus": False,
+            "source_build": True,
+        },
+        "services": SERVICES,
+        "service_relations": RELATIONS,
+        "container_paths": {
+            "backend_application_root": "/app/site-packages/openjiuwen_studio",
+            "backend_examples_root": "/app/examples",
+            "backend_logs_root": "/app/logs",
+            "frontend_config_path": "/usr/share/nginx/html/config.json",
+        },
+        "network": {
+            "host_bind_address": "127.0.0.1",
+            "container_ports": [
+                f"{item['service']}:{item['container_port']}/tcp" for item in PORTS
+            ],
+            "url_templates": [
+                "https://127.0.0.1:${FRONTEND_HOST_PORT}/",
+                "http://127.0.0.1:${BACKEND_HOST_PORT}/api/health",
+                "http://127.0.0.1:${PLUGIN_HOST_PORT}/system/health",
+                "http://127.0.0.1:${SANDBOX_GATEWAY_HOST_PORT}/health",
+                "http://127.0.0.1:${SANDBOX_SERVER_HOST_PORT}/health",
+            ],
+        },
+        "runtime_sidecars": {"runtime_urls": "runtime-urls.json"},
+        "source_checkout": {"path": str(source_root), "commit": source_commit},
+        "source_build": {
+            "session_source_dirname": "source_checkout",
+            "targets": source_targets,
+            "package_sources": _build_source_environment(request),
+        },
+        "build_outputs": {"images": images},
+        "phase5_guidance": (
+            "使用 BrainAFK 已为当前 lease 启动并持有的 stack。真实宿主机地址以 "
+            "runtime-urls.json 为准；不要自行启动、替换或停止 stack。"
+        ),
+    }
+    (runtime_root / "environment_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+
+def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
+    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
+        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
+    source_root = Path(str(request["source"]["path"])).expanduser().resolve()
+    if not source_root.is_dir():
+        raise FileNotFoundError(f"openJiuwen source checkout is not a directory: {source_root}")
+    if self_test:
+        _prepare_self_test_source(source_root)
+    _validate_source(source_root)
+    _assert_files(PRESET_ROOT, BUNDLED_RUNTIME_FILES, "openJiuwen preset bundle")
+    source_commit = _source_commit(
+        source_root,
+        self_test=self_test,
+        request_commit=str(request["source"]["commit"]),
+    )
+    runtime_root = prepare_runtime_root(request)
+    shutil.copytree(PRESET_ROOT / "runtime", runtime_root, dirs_exist_ok=True, symlinks=True)
+    for script in (runtime_root / "scripts").glob("*.sh"):
+        script.chmod(0o755)
+    readme = (PRESET_ROOT / "runtime" / "README.md").read_text(encoding="utf-8")
+    (runtime_root / "README.md").write_text(readme, encoding="utf-8")
+    targets = _targets(request, source_root, source_commit)
+    images = {
+        "OPENJIUWEN_MYSQL_IMAGE": "mysql:8.4.5",
+        **{target["name"]: target["image_ref"] for target in targets},
+    }
+    ready, reason = (
+        (True, "")
+        if self_test
+        else _run_builds(request, source_root, runtime_root, targets)
+    )
+    _write_env(runtime_root, images)
+    _write_manifest(
+        request,
+        runtime_root,
+        source_root,
+        source_commit,
+        targets,
+        images,
+        ready,
+        reason,
+    )
+    if self_test:
+        _assert_files(
+            runtime_root,
+            GENERATED_RUNTIME_FILES,
+            "generated openJiuwen runtime",
+        )
+        _assert_files(
+            source_root,
+            REQUIRED_SOURCE_PATHS,
+            "openJiuwen self-test source checkout",
+        )
+        manifest = json.loads(
+            (runtime_root / "environment_manifest.json").read_text(encoding="utf-8")
+        )
+        if manifest.get("preset_key") != PRESET_KEY:
+            raise ValueError("openJiuwen self-test manifest has the wrong preset key")
+        if manifest.get("source_checkout", {}).get("commit") != source_commit:
+            raise ValueError("openJiuwen self-test manifest lost the source commit")
+        if set(manifest.get("build_outputs", {}).get("images", {})) != set(images):
+            raise ValueError("openJiuwen self-test manifest lost planned source images")
+    handle = empty_handle()
+    handle.update(
+        {
+            "compose_file": str((runtime_root / "compose.yaml").resolve()),
+            "project_dir": str(runtime_root),
+            "workspace_dir": str(runtime_root),
+            "code_path": str(source_root),
+            "copyable": True,
+            "reusable": True,
+            "services": SERVICES,
+            "ports": PORTS,
+            "service_relations": RELATIONS,
+            "notes": (
+                "BrainAFK 为每个 finding 激活并持有独立 stack；Phase5 从 "
+                "runtime-urls.json 读取真实地址，不管理 stack 生命周期。"
+            ),
+        }
+    )
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "status": "ready" if ready else "failed",
+        "status_reason": reason,
+        "summary": (
+            "已准备基于源码构建的 openJiuwen Studio Docker Compose 运行环境。"
+            if ready
+            else "准备 openJiuwen Studio Docker Compose 运行环境失败。"
+        ),
+        "notes": [
+            "已校验所选源码 checkout、解析精确 Git HEAD，并据此标记全部应用镜像。",
+            "运行时保留标准 start/stop/health helper、动态宿主机端口和服务拓扑。",
+        ],
+        "source_commit": source_commit,
+        "runtime": {
+            "kind": "docker_compose",
+            "mode": "hybrid",
+            "readme_md": readme,
+            "profile": "openjiuwen-studio-compose",
+            "labels": ["openjiuwen", "studio", "python", "web", "docker", "compose"],
+            "poc_requirements_md": POC_REQUIREMENTS_MD,
+            "manifest_path": "environment_manifest.json",
+            "handle": handle,
+            "lifecycle": {
+                "isolation": "clone_per_poc",
+                "clone_strategy": "copy_dir",
+                "max_parallelism": max(1, int(request["execution"]["requested_count"])),
+                "clone_root_dir": "",
+                "init_policy": "fresh_runtime",
+                "reset_policy": "discard_runtime",
+            },
+            "healthcheck": {
+                "kind": "http",
+                "url_key": "backend_health_url",
+                "path": "",
+            },
+            "kernel_qemu_runtime": {},
+            "extensions": {
+                "source_checkout": {"path": str(source_root), "commit": source_commit},
+                "build_outputs": {"images": images},
+            },
+        },
+    }
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_builder_cli(prepare))

@@ -2,6 +2,9 @@ preset_key: opengauss_openeuler_docker
 display_name: openGauss openEuler Docker 镜像
 category: 用户态
 exposure: internal
+builder:
+  protocol: pocbox.prepare.v1
+  entrypoint: builder/prepare
 description: 基于当前选中源码构建一个可复用的 openGauss 单节点 openEuler Docker 运行环境，用于数据库类型的 phase5 PoC 工作。
 phase2_guidance: |
   使用确定性的 openGauss openEuler Docker builder。用户只选择这个 preset，不会提供

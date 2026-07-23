@@ -18,6 +18,6 @@ variants:
     skills: []
 phase2_guidance: |
   这是用于验证 PocBox catalog 和资源布局的示例，不面向真实漏洞验证。
-  对应 BrainAFK builder 应把 runtime/server.py 复制到扫描专属 runtime，在 loopback
-  地址启动服务，并用 /health 验证真实响应。当前两个 BrainAFK 都尚未注册这个示例
-  key，因此它只能用于仓库级格式和资源测试。
+  转成 production preset 时，builder 应把 runtime/server.py 复制到扫描专属
+  runtime，在 loopback 地址启动服务，并用 /health 验证真实响应。examples 目录
+  不进入生产 catalog，只用于仓库级格式和资源测试。

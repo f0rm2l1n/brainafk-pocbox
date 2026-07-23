@@ -1,0 +1,537 @@
+#!/usr/bin/env python3
+"""Prepare the openEuler URMA KASAN QEMU runtime."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from pocbox_builder import (  # noqa: E402
+    PROTOCOL_VERSION,
+    builder_env,
+    empty_handle,
+    prepare_runtime_root,
+)
+from pocbox_builder.cli import run_builder_cli  # noqa: E402
+
+
+PRESET_KEY = "euler_urma_kasan_qemu"
+PRESET_ROOT = Path(__file__).resolve().parents[1]
+RESOURCE_ROOT = PRESET_ROOT / "runtime"
+BUILDER_IMAGE_TAG = "brainafk-euler-urma-kasan-builder:latest"
+DEFAULT_TIMEOUT_SECONDS = 21600
+REQUIRED_RESOURCES = (
+    "README.md",
+    "runtime/builder/Dockerfile",
+    "runtime/rootfs/bin/busybox",
+    "runtime/rootfs/init",
+    "runtime/scripts/build-poc-initramfs.sh",
+    "runtime/scripts/build-umdk-urma-package.sh",
+    "runtime/scripts/build-urma-runtime.sh",
+    "runtime/scripts/check-urma-env.sh",
+    "runtime/scripts/docker-build-urma-runtime.sh",
+    "runtime/scripts/init-urma-env.sh",
+    "runtime/scripts/run-poc.sh",
+    "runtime/simulator/Makefile",
+    "runtime/simulator/urma_sim.c",
+)
+EXECUTABLE_RESOURCES = ("runtime/rootfs/bin/busybox",)
+
+
+@dataclass(frozen=True, slots=True)
+class BuildExecution:
+    success: bool
+    summary: str
+    notes: list[str]
+    status_reason: str = ""
+
+
+def _validate_required_resources() -> None:
+    missing = [
+        relative
+        for relative in REQUIRED_RESOURCES
+        if not (PRESET_ROOT / relative).is_file()
+    ]
+    if missing:
+        raise FileNotFoundError(
+            "euler URMA preset is missing required resource(s): " + ", ".join(missing)
+        )
+    non_executable = [
+        relative
+        for relative in EXECUTABLE_RESOURCES
+        if not os.access(PRESET_ROOT / relative, os.X_OK)
+    ]
+    if non_executable:
+        raise PermissionError(
+            "euler URMA preset resource(s) must be executable: "
+            + ", ".join(non_executable)
+        )
+
+
+def _remove_tree(path: Path) -> None:
+    if not path.exists():
+        return
+    try:
+        shutil.rmtree(path)
+    except PermissionError as exc:
+        completed = subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "-v",
+                f"{path.parent}:/cleanup",
+                BUILDER_IMAGE_TAG,
+                "bash",
+                "-lc",
+                'rm -rf -- "$1"',
+                "bash",
+                f"/cleanup/{path.name}",
+            ],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+        if completed.returncode != 0 or path.exists():
+            raise PermissionError(
+                f"failed to remove Docker-owned build tree {path}: {completed.stdout}"
+            ) from exc
+
+
+def _copy_scripts(runtime_root: Path) -> None:
+    target = runtime_root / "scripts"
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(RESOURCE_ROOT / "scripts", target)
+    for path in target.rglob("*.sh"):
+        path.chmod(path.stat().st_mode | 0o111)
+
+
+def _build_environment(request: dict[str, Any]) -> dict[str, str]:
+    settings = request.get("settings")
+    build_sources = settings.get("build_sources") if isinstance(settings, dict) else {}
+    environment = (
+        build_sources.get("environment") if isinstance(build_sources, dict) else {}
+    )
+    return {
+        str(key): str(value)
+        for key, value in environment.items()
+        if isinstance(environment, dict) and value
+    }
+
+
+def _run_builder(
+    request: dict[str, Any],
+    *,
+    runtime_root: Path,
+    build_workspace: Path,
+) -> BuildExecution:
+    script = RESOURCE_ROOT / "scripts" / "build-urma-runtime.sh"
+    if not script.is_file():
+        return BuildExecution(
+            False,
+            "URMA Docker builder 脚本缺失。",
+            [],
+            f"缺少 builder 脚本：{script}",
+        )
+    workspace = Path(str(request["workspace"]["path"])).resolve()
+    log_path = runtime_root / "logs" / "build-urma-runtime.log"
+    process_env = {
+        **os.environ,
+        **_build_environment(request),
+        "TEMPLATE_ROOT": str(RESOURCE_ROOT),
+        "PROJECT_REPO_PATH": str(Path(str(request["source"]["path"])).resolve()),
+        "BUILD_WORKSPACE": str(build_workspace),
+        "OUTPUT_ROOT": str(runtime_root),
+        "WORKSPACE_ROOT": str(workspace),
+        "KERNEL_COMMIT": str(request["source"]["commit"]),
+        "BUILDER_IMAGE_TAG": BUILDER_IMAGE_TAG,
+        "JOBS": "nproc",
+        "INCLUDE_UMDK_OVERLAY": "0",
+    }
+    timeout = int(
+        builder_env("EULER_URMA_BUILD_TIMEOUT_SECONDS")
+        or DEFAULT_TIMEOUT_SECONDS
+    )
+    try:
+        with log_path.open("w", encoding="utf-8", errors="replace") as log:
+            completed = subprocess.run(
+                ["bash", str(script)],
+                cwd=workspace,
+                env=process_env,
+                text=True,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=timeout,
+                check=False,
+            )
+    except subprocess.TimeoutExpired as exc:
+        with log_path.open("a", encoding="utf-8", errors="replace") as log:
+            log.write(f"\nURMA Docker builder timed out after {exc.timeout} seconds.\n")
+        return BuildExecution(
+            False,
+            "URMA Docker builder 超时。",
+            [f"构建日志：{log_path}"],
+            f"URMA Docker builder 在 {exc.timeout} 秒后超时",
+        )
+    except OSError as exc:
+        log_path.write_text(str(exc), encoding="utf-8", errors="replace")
+        return BuildExecution(
+            False,
+            "URMA Docker builder 在执行前失败。",
+            [f"构建日志：{log_path}"],
+            f"URMA Docker builder 执行前失败：{exc}",
+        )
+    if completed.returncode:
+        return BuildExecution(
+            False,
+            "URMA Docker builder 失败。",
+            [f"构建日志：{log_path}"],
+            f"URMA Docker builder 以 {completed.returncode} 退出；见 {log_path}",
+        )
+    return BuildExecution(
+        True,
+        "已通过 Docker builder 准备精简的 URMA QEMU 运行时包。",
+        [f"构建日志：{log_path}"],
+    )
+
+
+def _kernel_contract(runtime_root: Path) -> dict[str, object]:
+    launchers = [
+        path.relative_to(runtime_root).as_posix()
+        for path in (runtime_root / "start-qemu.sh", runtime_root / "run-qemu.sh")
+        if path.is_file()
+    ]
+    kernels = [
+        path.relative_to(runtime_root).as_posix()
+        for path in (
+            runtime_root / "Image",
+            runtime_root / "build" / "arch" / "arm64" / "boot" / "Image",
+        )
+        if path.is_file()
+    ]
+    rootfs = [
+        path.relative_to(runtime_root).as_posix()
+        for path in (runtime_root / "rootfs.cpio", runtime_root / "rootfs.cpio.gz")
+        if path.is_file()
+    ]
+    modules = [
+        path.relative_to(runtime_root).as_posix()
+        for path in sorted(runtime_root.rglob("*.ko"))[:100]
+    ]
+    vmlinux = [
+        path.relative_to(runtime_root).as_posix()
+        for path in (runtime_root / "vmlinux", runtime_root / "build" / "vmlinux")
+        if path.is_file()
+    ]
+    missing = []
+    if not launchers:
+        missing.append("qemu_launcher")
+    if not kernels:
+        missing.append("kernel_image")
+    if not rootfs:
+        missing.append("rootfs_or_initramfs")
+    detected = bool(launchers or kernels or rootfs or modules)
+    return {
+        "detected": detected,
+        "ready": detected and not missing,
+        "launcher_paths": launchers,
+        "kernel_image_paths": kernels,
+        "rootfs_paths": rootfs,
+        "module_paths": modules,
+        "vmlinux_paths": vmlinux,
+        "missing_required": missing if detected else [],
+    }
+
+
+def _write_synthetic_runtime(runtime_root: Path) -> None:
+    files = (
+        "start-qemu.sh",
+        "build/arch/arm64/boot/Image",
+        "build/vmlinux",
+        "rootfs.cpio",
+        "modules/urma_sim.ko",
+    )
+    for relative in files:
+        path = runtime_root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"pocbox self-test\n")
+    (runtime_root / "start-qemu.sh").chmod(0o755)
+
+
+def _self_test_kernel_contract(runtime_root: Path) -> dict[str, object]:
+    _write_synthetic_runtime(runtime_root)
+    ready = _kernel_contract(runtime_root)
+    if not ready["ready"]:
+        raise ValueError(f"synthetic euler URMA runtime is not ready: {ready}")
+    rootfs = runtime_root / "rootfs.cpio"
+    rootfs.unlink()
+    missing = _kernel_contract(runtime_root)
+    if "rootfs_or_initramfs" not in missing["missing_required"]:
+        raise ValueError(
+            "kernel contract did not reject a synthetic runtime without rootfs"
+        )
+    rootfs.write_bytes(b"pocbox self-test\n")
+    restored = _kernel_contract(runtime_root)
+    if not restored["ready"]:
+        raise ValueError(
+            f"restored synthetic euler URMA runtime is not ready: {restored}"
+        )
+    return restored
+
+
+def _runtime_artifacts(runtime_root: Path) -> list[str]:
+    return [
+        path.relative_to(runtime_root).as_posix()
+        for path in sorted(runtime_root.rglob("*"))
+        if path.is_file()
+        and not path.relative_to(runtime_root).as_posix().startswith("logs/")
+    ]
+
+
+def _manifest(
+    request: dict[str, Any],
+    *,
+    runtime_root: Path,
+    build_workspace: Path,
+    build: BuildExecution,
+    contract: dict[str, object],
+    status: str,
+    status_reason: str,
+) -> dict[str, object]:
+    scripts = runtime_root / "scripts"
+    return {
+        "schema_version": 1,
+        "environment_id": request["execution"]["environment_id"],
+        "preset_key": PRESET_KEY,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "kernel_commit": request["source"]["commit"],
+        "runtime_status": status,
+        "runtime_status_reason": status_reason,
+        "build_mode": "docker",
+        "build_workspace": str(build_workspace),
+        "builder_image": BUILDER_IMAGE_TAG,
+        "build_success": build.success,
+        "copied_artifacts": _runtime_artifacts(runtime_root),
+        "entrypoints": [
+            {
+                "name": "check_urma_env",
+                "kind": "script",
+                "path": str(scripts / "check-urma-env.sh"),
+            },
+            {
+                "name": "init_urma_env",
+                "kind": "script",
+                "path": str(scripts / "init-urma-env.sh"),
+            },
+            {"name": "run_poc", "kind": "script", "path": str(scripts / "run-poc.sh")},
+            {
+                "name": "build_poc_initramfs",
+                "kind": "script",
+                "path": str(scripts / "build-poc-initramfs.sh"),
+            },
+            {
+                "name": "build_runtime",
+                "kind": "script",
+                "path": str(scripts / "build-urma-runtime.sh"),
+            },
+        ],
+        "command_paths": {
+            "check_urma_env": str(scripts / "check-urma-env.sh"),
+            "init_urma_env": str(scripts / "init-urma-env.sh"),
+            "run_poc": str(scripts / "run-poc.sh"),
+            "build_poc_initramfs": str(scripts / "build-poc-initramfs.sh"),
+            "build_runtime": str(scripts / "build-urma-runtime.sh"),
+        },
+        "runtime_paths": {
+            "runtime_root": str(runtime_root),
+            "qemu_launcher": str(runtime_root / "start-qemu.sh"),
+            "modules_dir": str(runtime_root / "modules"),
+            "rootfs_cpio": str(runtime_root / "rootfs.cpio"),
+            "module_load_order": str(
+                runtime_root / "artifacts" / "module-load-order.txt"
+            ),
+        },
+        "evidence_paths": {
+            "health_json": str(runtime_root / "artifacts" / "health.json"),
+            "boot_log": str(runtime_root / "logs" / "boot-init.log"),
+            "dmesg_after_init": str(runtime_root / "logs" / "dmesg-after-init.txt"),
+        },
+        "capabilities": {
+            "kernel_qemu_runtime_ready": contract["ready"],
+            "kasan_expected": True,
+            "ubagg_device_required": True,
+            "uburma_device_required": True,
+            "sim_profile": "basic_uburma",
+            "simulator_source_present": (
+                RESOURCE_ROOT / "simulator" / "urma_sim.c"
+            ).exists(),
+            "simulator_ko_present": (runtime_root / "modules" / "urma_sim.ko").exists(),
+            "simulator_registers_ubcore_device": True,
+            "simulator_expected_uburma_device": "/dev/uburma/brainafk_urma0",
+            "simulator_supported_ops": [
+                "query_device_attr",
+                "query_device_status",
+                "config_device",
+                "alloc_ucontext",
+                "free_ucontext",
+            ],
+            "run_poc_launches_qemu": True,
+            "host_check_only_validates_bundle": True,
+            "udma_sva_supported": False,
+            "real_hardware_supported": False,
+        },
+        "unsupported_capabilities": [
+            "real UDMA hardware behavior",
+            "UMMU SVA behavior",
+            "DMA data movement",
+            "URMA segment and jetty transport object semantics",
+        ],
+        "phase5_guidance": (
+            "Use run_poc from the host runtime bundle for one-shot PoC execution; it builds a "
+            "temporary PoC initramfs, boots QEMU, and returns the guest command exit status. "
+            "Run init_urma_env first only when you are manually debugging inside an interactive "
+            "QEMU guest, then run check_urma_env there. The host-side check_urma_env only "
+            "validates the bundle layout and should not be treated as guest device evidence. "
+            "When a PoC needs a custom initramfs, use build_poc_initramfs so the PoC rootfs is "
+            "derived from the prepared rootfs and inherits every module under modules_dir; do "
+            "not hand-copy a partial module subset. The simulator should create "
+            "/dev/uburma/brainafk_urma0 through ubcore_register_device and uburma client "
+            "registration. Treat PoCs that require unsupported capabilities as blocked unless "
+            "the simulator source has been extended and health_json proves the capability is available."
+        ),
+    }
+
+
+def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
+    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
+        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
+    _validate_required_resources()
+    workspace = Path(str(request["workspace"]["path"])).resolve()
+    runtime_root = Path(str(request["workspace"]["runtime_output_path"])).resolve()
+    build_workspace = workspace / "urma_build"
+    _remove_tree(runtime_root)
+    _remove_tree(build_workspace)
+    runtime_root = prepare_runtime_root(request)
+    for child in ("build", "modules"):
+        (runtime_root / child).mkdir(parents=True, exist_ok=True)
+    build_workspace.mkdir(parents=True)
+    _copy_scripts(runtime_root)
+    readme = (PRESET_ROOT / "README.md").read_text(encoding="utf-8")
+    (runtime_root / "README.md").write_text(readme, encoding="utf-8")
+
+    build = (
+        BuildExecution(
+            True, "已通过 Docker builder 准备精简的 URMA QEMU 运行时包。", []
+        )
+        if self_test
+        else _run_builder(
+            request, runtime_root=runtime_root, build_workspace=build_workspace
+        )
+    )
+    contract = (
+        _self_test_kernel_contract(runtime_root)
+        if self_test
+        else _kernel_contract(runtime_root)
+    )
+    ready = bool(contract["ready"])
+    status = "ready" if ready else "failed"
+    missing = ", ".join(str(item) for item in contract["missing_required"])
+    status_reason = (
+        ""
+        if ready
+        else (
+            build.status_reason
+            or f"URMA Docker builder 未产出完整运行时，缺少：{missing or 'required runtime artifacts'}。"
+        )
+    )
+    manifest = _manifest(
+        request,
+        runtime_root=runtime_root,
+        build_workspace=build_workspace,
+        build=build,
+        contract=contract,
+        status=status,
+        status_reason=status_reason,
+    )
+    (runtime_root / "environment_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    handle = empty_handle()
+    handle.update(
+        {
+            "path": str(runtime_root),
+            "copyable": False,
+            "notes": "使用 scripts/run-poc.sh 启动一次性 QEMU guest；共享 runtime 不可写。",
+        }
+    )
+    notes = [
+        "URMA deploy preset 使用确定性的 Docker builder，不走通用 phase2 deploy agent。",
+        "最终运行时会主动压薄，在成功构建后有意移除完整的内核构建树。",
+        *build.notes,
+    ]
+    if ready and not build.success:
+        notes.append(
+            "Docker builder 在产出完整 runtime contract 后返回了非零退出码："
+            f"{build.status_reason or 'unknown reason'}"
+        )
+    if status_reason:
+        notes.append(status_reason)
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "status": status,
+        "status_reason": status_reason,
+        "summary": (
+            "已准备完整的 URMA QEMU 运行时包，但 Docker builder 在导出后返回了非零退出码。"
+            if ready and not build.success
+            else build.summary
+        ),
+        "notes": notes,
+        "source_commit": str(request["source"]["commit"]),
+        "runtime": {
+            "kind": "local_dir",
+            "mode": "dynamic",
+            "readme_md": (
+                "这是一个面向 phase5 PoC 的 URMA KASAN QEMU 运行环境。只在宿主机上使用 "
+                "`scripts/check-urma-env.sh` 来确认运行时包是否完整。使用 "
+                "`scripts/run-poc.sh` 构建临时 PoC initramfs，并启动一次性的 QEMU guest 运行。"
+            ),
+            "poc_requirements_md": (
+                "只要用户态边界或外部可达边界能够诚实地触达这个 finding，就优先从这些边界发起验证。\n\n"
+                "- 不要仅因为当前运行环境支持，就默认使用 `.ko` 模块、guest-only 调试 hook 或纯内核 harness。\n"
+                "- 只有当用户态边界无法诚实覆盖该 finding 时，才升级到 guest 侧 patch、内核重编译或其他更重的 runtime-only 技术。\n"
+                "- 如果你选择了更重的运行时路径，必须说明为什么这是这个环境下最小且诚实的方案。"
+            ),
+            "profile": "linux-kernel-qemu-urma",
+            "labels": ["linux-kernel", "qemu", "openEuler", "urma", "kasan"],
+            "manifest_path": "environment_manifest.json",
+            "handle": handle,
+            "lifecycle": {
+                "isolation": "serial_shared",
+                "clone_strategy": "none",
+                "max_parallelism": 1,
+                "clone_root_dir": "",
+                "init_policy": "reuse_existing",
+                "reset_policy": "manual_reset",
+            },
+            "healthcheck": {},
+            "kernel_qemu_runtime": contract,
+            "extensions": {},
+        },
+    }
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_builder_cli(prepare))

@@ -6,7 +6,8 @@
 PR
   → accepted
   → PocBox release
-  → bundled into BrainAFK
+  → BrainAFK submodule pointer update
+  → bundled into BrainAFK runtime
   → deployed
   → discovered by Zhongjing
   → enabled
@@ -35,9 +36,19 @@ catalog digest 和已验证的 BrainAFK 版本。
 
 客户不需要访问 BrainAFK 主仓库。
 
-当前尚无通用 adapter 时，全新 `builder_preset_key` 还必须在消费端 registry 中存在。
-已有 builder 的资源更新则只需要 submodule 更新。不同 BrainAFK 分支只有在各自 CI
-验证成功后，才能声明支持同一个 PocBox revision。
+老 BrainAFK 已切换到 `pocbox.prepare.v1` 通用 adapter。声明该协议的全新 preset
+不需要增加消费端按 key 注册代码。不同 BrainAFK 分支只有在各自 CI 验证成功后，
+才能声明支持同一个 PocBox revision。
+
+源码 checkout 使用：
+
+```bash
+git clone --recurse-submodules <brainafk-url>
+# 已有 checkout：
+git submodule update --init --recursive
+```
+
+发布产物会复制 gitlink 所指 revision 的资源，不会在运行时从 PocBox remote 拉取代码。
 
 ## 3. Zhongjing
 

@@ -2,16 +2,14 @@ preset_key: jiuwenswarm_enterprise_web_docker
 display_name: JiuwenSwarm
 category: 用户态
 exposure: public
+builder:
+  protocol: pocbox.prepare.v1
+  entrypoint: builder/prepare
 variants:
   - variant_key: jiuwenswarm_enterprise_web_docker
     display_name: 企业版 Docker
     description: 用于 benchmark 测试的 JiuwenSwarm 企业版 Web Docker builder，目标版本 0.1.10.post3-19-gf5e0e4c7 / f5e0e4c7b64c。
-    builder_preset_key: jiuwenswarm_enterprise_web_docker
     default: true
-  - variant_key: jiuwenclaw_web_docker
-    display_name: JiuwenClaw Docker
-    description: 使用 JiuwenClaw Web Docker builder，适合需要验证基础 JiuwenClaw Web 服务面的场景。
-    builder_preset_key: jiuwenclaw_web_docker
 description: 面向 benchmark 测试目标 JiuwenSwarm f5e0e4c7b64c 构建可复用 Web Docker 运行环境，包含已初始化工作区状态，并暴露 5173 端口供 phase5 PoC 使用。
 phase2_guidance: |
   使用确定性的 JiuwenSwarm 企业版 Docker builder。用户只选择这个 preset，不会

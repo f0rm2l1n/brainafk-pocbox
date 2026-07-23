@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Prepare the libxml2 userspace ASAN runtime."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from pocbox_builder import (  # noqa: E402
+    PROTOCOL_VERSION,
+    docker_build_options,
+    empty_handle,
+    prepare_runtime_root,
+    scan_unique_tag_component,
+    shell_exports,
+)
+from pocbox_builder.cli import run_builder_cli  # noqa: E402
+
+
+PRESET_KEY = "libxml2_userspace_asan_docker"
+PRESET_ROOT = Path(__file__).resolve().parents[1]
+BUILD_DIR = "/workspace/build/asan"
+WORKSPACE_DIR = "/workspace/code"
+ASAN_OPTIONS = "detect_leaks=1:halt_on_error=1:abort_on_error=1:symbolize=1"
+REQUIRED_RESOURCES = (
+    PRESET_ROOT / "README.md",
+    PRESET_ROOT / "runtime" / "Dockerfile",
+)
+
+
+def _check_required_resources() -> None:
+    for path in REQUIRED_RESOURCES:
+        if not path.is_file():
+            raise FileNotFoundError(f"required preset resource is missing: {path}")
+
+
+def _write_scripts(runtime_root: Path, request: dict[str, Any]) -> None:
+    exports = shell_exports(request)
+    ensure_image = f"""#!/usr/bin/env bash
+set -euo pipefail
+runtime_root="$(cd "$(dirname "${{BASH_SOURCE[0]}}")/.." && pwd)"
+image_tag="$(tr -d '\\r\\n' < "$runtime_root/toolchain/default-image-tag")"
+{exports}
+if ! docker image inspect "$image_tag" >/dev/null 2>&1; then
+  docker build "${{brainafk_docker_build_options[@]}}" \
+    "${{brainafk_source_build_args[@]}}" \
+    -f "$runtime_root/toolchain/Dockerfile" -t "$image_tag" "$runtime_root"
+fi
+printf '%s\\n' "$image_tag"
+"""
+    validate = """#!/usr/bin/env bash
+set -euo pipefail
+runtime_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+image_tag="$(tr -d '\\r\\n' < "$runtime_root/toolchain/default-image-tag")"
+source_root="${1:-}"
+build_root="${2:-$runtime_root/validation/build}"
+source_copy_root="${3:-$runtime_root/validation/source}"
+if [ -z "$source_root" ]; then
+  echo "usage: validate-build.sh <source-root> [build-root] [source-copy-root]" >&2
+  exit 2
+fi
+rm -rf "$source_copy_root"
+mkdir -p "$source_copy_root" "$build_root"
+cp -a "$source_root"/. "$source_copy_root"/
+chmod -R u+w "$source_copy_root" || true
+"$runtime_root/scripts/ensure-image.sh" >/dev/null
+docker run --rm --user "$(id -u):$(id -g)" \
+  -e "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:abort_on_error=1:symbolize=1" \
+  -v "$source_copy_root:/workspace/code" \
+  -v "$build_root:/workspace/build" \
+  -v "$runtime_root/customization:/workspace/customization:ro" \
+  -w /workspace/code "$image_tag" bash -lc \
+  'bash /workspace/customization/configure.command.sh &&
+   bash /workspace/customization/build.command.sh &&
+   bash /workspace/customization/run.command.sh'
+"""
+    for name, content in {
+        "ensure-image.sh": ensure_image,
+        "validate-build.sh": validate,
+    }.items():
+        path = runtime_root / "scripts" / name
+        path.write_text(content, encoding="utf-8")
+        path.chmod(0o755)
+
+
+def _run_logged(command: list[str], log_path: Path) -> int:
+    with log_path.open("w", encoding="utf-8") as log:
+        log.write("$ " + " ".join(command) + "\n")
+        log.flush()
+        completed = subprocess.run(
+            command,
+            text=True,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+        log.write(f"\nexit_code={completed.returncode}\n")
+    return completed.returncode
+
+
+def _run_real_build(
+    request: dict[str, Any],
+    runtime_root: Path,
+    image_tag: str,
+) -> tuple[bool, bool, str]:
+    build_command = [
+        "docker",
+        "build",
+        *docker_build_options(request),
+        "-f",
+        str(runtime_root / "toolchain" / "Dockerfile"),
+        "-t",
+        image_tag,
+        str(runtime_root),
+    ]
+    if _run_logged(
+        build_command,
+        runtime_root / "logs" / "build-libxml2-userspace-asan-image.log",
+    ):
+        return False, False, f"docker build 构建 {image_tag} 失败"
+
+    source_root = Path(str(request["source"]["path"])).resolve()
+    validation_source = runtime_root / "validation" / "source"
+    validation_build = runtime_root / "validation" / "build"
+    shutil.copytree(
+        source_root,
+        validation_source,
+        symlinks=True,
+        ignore_dangling_symlinks=True,
+        ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", ".pytest_cache"),
+    )
+    validation_build.mkdir(parents=True)
+    command = [
+        "docker",
+        "run",
+        "--rm",
+        "--user",
+        f"{os.getuid()}:{os.getgid()}",
+        "-e",
+        "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:abort_on_error=1:symbolize=1",
+        "-v",
+        f"{validation_source}:/workspace/code",
+        "-v",
+        f"{validation_build}:/workspace/build",
+        "-v",
+        f"{runtime_root / 'customization'}:/workspace/customization:ro",
+        "-w",
+        WORKSPACE_DIR,
+        image_tag,
+        "bash",
+        "-lc",
+        "bash /workspace/customization/configure.command.sh "
+        "&& bash /workspace/customization/build.command.sh "
+        "&& bash /workspace/customization/run.command.sh",
+    ]
+    if _run_logged(
+        command,
+        runtime_root / "logs" / "validate-libxml2-userspace-asan-build.log",
+    ):
+        return True, False, "libxml2 ASAN 验证构建在预制镜像内失败"
+    return True, True, ""
+
+
+def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
+    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
+        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
+    _check_required_resources()
+    runtime_root = prepare_runtime_root(request)
+    shutil.copyfile(PRESET_ROOT / "runtime" / "Dockerfile", runtime_root / "toolchain" / "Dockerfile")
+    readme = (PRESET_ROOT / "README.md").read_text(encoding="utf-8")
+    (runtime_root / "README.md").write_text(readme, encoding="utf-8")
+
+    customization = runtime_root / "customization"
+    commands = {
+        "configure.command.sh": (
+            "mkdir -p /workspace/build/asan && "
+            "CC=clang CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address' "
+            "LDFLAGS='-fsanitize=address' OBJ_DIR=/workspace/build/asan "
+            "./autogen.sh --without-python --without-readline --without-history "
+            "--without-icu --without-zlib"
+        ),
+        "build.command.sh": 'make -C /workspace/build/asan -j"${JOBS:-$(nproc)}"',
+        "run.command.sh": "/workspace/build/asan/xmllint --version",
+        "verify.command.sh": 'make -C /workspace/build/asan check -j"${JOBS:-1}"',
+    }
+    for name, command in commands.items():
+        (customization / name).write_text(command + "\n", encoding="utf-8")
+
+    image_tag = f"brainafk-libxml2-userspace-asan-{scan_unique_tag_component(request)}:prepared"
+    (runtime_root / "toolchain" / "default-image-tag").write_text(
+        image_tag + "\n",
+        encoding="utf-8",
+    )
+    _write_scripts(runtime_root, request)
+
+    if self_test:
+        image_ready, validation_passed, reason = True, True, ""
+    else:
+        image_ready, validation_passed, reason = _run_real_build(
+            request,
+            runtime_root,
+            image_tag,
+        )
+    ready = image_ready and validation_passed
+    status = "ready" if ready else "failed"
+    summary = (
+        "已准备可复用的 libxml2 用户态 ASAN Docker 运行环境。"
+        if ready
+        else "准备 libxml2 用户态 ASAN Docker 运行环境失败。"
+    )
+    manifest = {
+        "schema_version": 1,
+        "preset_key": PRESET_KEY,
+        "environment_id": request["execution"]["environment_id"],
+        "generated_at": datetime.now(UTC).isoformat(),
+        "project_commit": request["source"]["commit"],
+        "runtime_status": status,
+        "runtime_status_reason": reason,
+        "build_success": ready,
+        "build_status_reason": reason,
+        "image_tag": image_tag,
+        "managed_runtime": {
+            "kind": "docker_single",
+            "image_tag": image_tag,
+            "shell": "bash",
+            "carrier_command": "sleep infinity",
+            "target_command": None,
+            "container_workdir": WORKSPACE_DIR,
+            "workspace_mount_container_path": "/workspace",
+            "artifact_mount_container_path": "/artifacts",
+            "runtime_data_container_path": "/brainafk-runtime-data",
+            "env": {
+                "ASAN_OPTIONS": ASAN_OPTIONS,
+                "ASAN_SYMBOLIZER_PATH": "/usr/bin/llvm-symbolizer",
+            },
+            "ports": [],
+            "run_as_host_user": True,
+            "service_runtime": False,
+        },
+        "capabilities": {
+            "toolchain_image_ready": image_ready,
+            "asan_build_validation_passed": validation_passed,
+            "asan_enabled": True,
+            "userspace_runtime_only": True,
+        },
+    }
+    (runtime_root / "environment_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    handle = empty_handle()
+    handle.update(
+        {
+            "docker": {"reference_type": "image", "reference": image_tag},
+            "workspace_dir": WORKSPACE_DIR,
+            "reusable": True,
+            "notes": (
+                "使用挂载到 /workspace/code 的可写工作区，并在容器内重建到 "
+                "/workspace/build/asan。"
+            ),
+        }
+    )
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "status": status,
+        "status_reason": reason,
+        "summary": summary,
+        "notes": [
+            "libxml2 preset 由 PocBox prepare builder 构建和验证。",
+            "Phase5 和 repair 使用预制镜像，并挂载可写源码工作区。",
+        ],
+        "source_commit": str(request["source"]["commit"]),
+        "runtime": {
+            "kind": "docker_single",
+            "mode": "hybrid",
+            "readme_md": readme,
+            "profile": "libxml2-userspace-asan",
+            "labels": ["libxml2", "userspace", "docker", "asan"],
+            "poc_requirements_md": "",
+            "manifest_path": "environment_manifest.json",
+            "handle": handle,
+            "lifecycle": {
+                "isolation": "container_per_poc",
+                "clone_strategy": "none",
+                "max_parallelism": 4,
+                "clone_root_dir": "",
+                "init_policy": "fresh_runtime",
+                "reset_policy": "discard_runtime",
+            },
+            "healthcheck": {},
+            "kernel_qemu_runtime": {},
+            "extensions": {},
+        },
+    }
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_builder_cli(prepare))

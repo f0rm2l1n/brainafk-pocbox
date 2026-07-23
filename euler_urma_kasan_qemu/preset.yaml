@@ -2,6 +2,9 @@ preset_key: euler_urma_kasan_qemu
 display_name: openEuler URMA KASAN QEMU
 category: 内核
 exposure: internal
+builder:
+  protocol: pocbox.prepare.v1
+  entrypoint: builder/prepare
 description: 构建一个精简的 openEuler URMA arm64 KASAN QEMU 基础运行环境，并导出匹配的 kmod SDK，供 URMA 模块验证和 UMDK overlay preset 复用。
 phase2_guidance: |
   使用确定性的、Docker 驱动的 URMA 基础 runtime builder。用户只选择这个 preset，

@@ -2,6 +2,9 @@ preset_key: linux_rxrpc_kasan_qemu
 display_name: Linux
 category: 内核
 exposure: public
+builder:
+  protocol: pocbox.prepare.v1
+  entrypoint: builder/prepare
 variants:
   - variant_key: default
     display_name: 7.0-rc3 RxRPC KASAN QEMU

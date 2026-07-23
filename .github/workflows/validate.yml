@@ -26,14 +26,11 @@ jobs:
       - name: Install validation dependencies
         run: python -m pip install -r requirements-dev.txt
 
-      - name: Validate manifests
-        run: python scripts/validate_presets.py
+      - name: Check contribution contract
+        run: python scripts/check_contribution.py --all
 
-      - name: Test validator
+      - name: Test validation and protocol helpers
         run: python -m pytest -q
-
-      - name: Check resource syntax
-        run: python scripts/check_resource_syntax.py
 
       - name: Verify third-party artifacts
         run: sha256sum --check third_party/busybox/SHA256SUMS

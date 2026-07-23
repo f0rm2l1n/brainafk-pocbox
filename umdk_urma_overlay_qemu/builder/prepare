@@ -1,0 +1,874 @@
+#!/usr/bin/env python3
+"""Prepare the UMDK URMA overlay QEMU runtime."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from pocbox_builder import (  # noqa: E402
+    PROTOCOL_VERSION,
+    builder_env,
+    empty_handle,
+    prepare_runtime_root,
+)
+from pocbox_builder.cli import run_builder_cli  # noqa: E402
+
+
+PRESET_KEY = "umdk_urma_overlay_qemu"
+PRESET_ROOT = Path(__file__).resolve().parents[1]
+RESOURCE_ROOT = PRESET_ROOT / "runtime"
+ASSET_ARCHIVE_ENV_KEY = "UMDK_URMA_ASSET_ARCHIVE_PATH"
+EXTRACTED_ASSET_DIR_NAME = "umdk-urma-overlay-assets"
+DEFAULT_ABI_ID = "olk-6.6-a839ff-urma-kasan-arm64"
+DEFAULT_TIMEOUT_SECONDS = 21600
+AVAILABLE_BINARIES_GUIDANCE = (
+    "guest 内可优先使用这些源码构建出的工具：URMA: urma_admin, urma_ping, "
+    "urma_perftest, urma_sample；DLock: dlock_primary_test, dlock_client_test, "
+    "dlock_client_object_test；URPC/UMQ: urpc_admin, urpc_framework_example, "
+    "urpc_framework_perftest, umq_example, umq_perftest；UMS: ums_agent, ums_run, "
+    "libums-preload.so, ums.ko。完整用户态和模块清单见 runtime artifacts 下的 "
+    "umdk-user-payload-list.txt 与 module-list.txt。"
+)
+REQUIRED_RESOURCES = (
+    "README.md",
+    "runtime/builder/Dockerfile",
+    "runtime/scripts/_common.sh",
+    "runtime/scripts/assemble-overlay-rootfs.sh",
+    "runtime/scripts/build-overlay.sh",
+    "runtime/scripts/build-umdk-full-payload.sh",
+    "runtime/scripts/build-ums-kmod-against-sdk.sh",
+    "runtime/scripts/check-umdk-overlay-env.sh",
+    "runtime/scripts/docker-build-umdk-full-payload.sh",
+    "runtime/scripts/docker-build-ums-kmod.sh",
+    "runtime/scripts/start-overlay-qemu.sh",
+)
+EXECUTABLE_RESOURCES = (
+    "runtime/scripts/_common.sh",
+    "runtime/scripts/assemble-overlay-rootfs.sh",
+    "runtime/scripts/build-overlay.sh",
+    "runtime/scripts/build-umdk-full-payload.sh",
+    "runtime/scripts/build-ums-kmod-against-sdk.sh",
+    "runtime/scripts/check-umdk-overlay-env.sh",
+    "runtime/scripts/docker-build-umdk-full-payload.sh",
+    "runtime/scripts/docker-build-ums-kmod.sh",
+    "runtime/scripts/start-overlay-qemu.sh",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class BuildExecution:
+    success: bool
+    summary: str
+    notes: list[str]
+    status_reason: str = ""
+    host_health_json: dict[str, object] | None = None
+    asset_source: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class InputResolution:
+    values: dict[str, str]
+    status_reason: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class BundledAssets:
+    root: Path | None = None
+    archive: Path | None = None
+    status_reason: str = ""
+
+
+def _validate_required_resources() -> None:
+    missing = [
+        relative
+        for relative in REQUIRED_RESOURCES
+        if not (PRESET_ROOT / relative).is_file()
+    ]
+    if missing:
+        raise FileNotFoundError(
+            "UMDK overlay preset is missing required resource(s): " + ", ".join(missing)
+        )
+    non_executable = [
+        relative
+        for relative in EXECUTABLE_RESOURCES
+        if not os.access(PRESET_ROOT / relative, os.X_OK)
+    ]
+    if non_executable:
+        raise PermissionError(
+            "UMDK overlay preset resource(s) must be executable: "
+            + ", ".join(non_executable)
+        )
+
+
+def _build_environment(request: dict[str, Any]) -> dict[str, str]:
+    settings = request.get("settings")
+    sources = settings.get("build_sources") if isinstance(settings, dict) else {}
+    environment = sources.get("environment") if isinstance(sources, dict) else {}
+    if not isinstance(environment, dict):
+        return {}
+    return {str(key): str(value) for key, value in environment.items() if value}
+
+
+def _parse_assignment_notes(notes: str) -> dict[str, str]:
+    accepted = {
+        "URMA_RUNTIME_BUNDLE_PATH",
+        "URMA_KMOD_SDK_PATH",
+        "EXPECTED_ABI_ID",
+        "UMDK_RUNTIME_SYSROOT_PATH",
+        ASSET_ARCHIVE_ENV_KEY,
+    }
+    values: dict[str, str] = {}
+    for line in notes.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        key = key.strip()
+        if key in accepted:
+            values[key] = value.strip().strip("\"'")
+    return values
+
+
+def _looks_like_lfs_pointer(path: Path) -> bool:
+    try:
+        prefix = path.read_bytes()[:128]
+    except OSError:
+        return False
+    return prefix.startswith(b"version https://git-lfs.github.com/spec/v1")
+
+
+def _assets_ready(root: Path) -> bool:
+    return (root / "base-runtime" / "rootfs.cpio").is_file() and (
+        root / "base-runtime" / "sdk" / "olk_urma_kmod_sdk" / "abi-manifest.env"
+    ).is_file()
+
+
+def _unsafe_tar_member(names: list[str]) -> str:
+    for name in names:
+        path = Path(name)
+        if path.is_absolute() or ".." in path.parts:
+            return name
+    return ""
+
+
+def _materialize_asset_archive(archive_path: str, workspace: Path) -> BundledAssets:
+    if not archive_path:
+        return BundledAssets(status_reason=f"未设置 {ASSET_ARCHIVE_ENV_KEY}")
+    archive = Path(archive_path).expanduser()
+    if not archive.is_file():
+        return BundledAssets(status_reason=f"找不到资产包：{archive}")
+    if _looks_like_lfs_pointer(archive):
+        return BundledAssets(
+            status_reason=f"资产包仍是 Git LFS pointer：{archive}；请先执行 git lfs pull"
+        )
+    if shutil.which("tar") is None or shutil.which("zstd") is None:
+        return BundledAssets(status_reason="解压资产包需要 tar 和 zstd")
+    workspace.mkdir(parents=True, exist_ok=True)
+    asset_root = workspace / EXTRACTED_ASSET_DIR_NAME
+    if _assets_ready(asset_root):
+        return BundledAssets(root=asset_root.resolve(), archive=archive.resolve())
+    listing = subprocess.run(
+        ["tar", "--zstd", "-tf", str(archive)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if listing.returncode:
+        return BundledAssets(
+            status_reason=(
+                f"读取资产包目录失败：{archive}；"
+                f"{(listing.stderr or listing.stdout).strip()}"
+            )
+        )
+    unsafe = _unsafe_tar_member(listing.stdout.splitlines())
+    if unsafe:
+        return BundledAssets(status_reason=f"资产包包含不安全路径：{unsafe}")
+    temporary = workspace / f".{EXTRACTED_ASSET_DIR_NAME}.tmp"
+    if temporary.exists():
+        shutil.rmtree(temporary)
+    if asset_root.exists():
+        shutil.rmtree(asset_root)
+    temporary.mkdir(parents=True)
+    extracted = subprocess.run(
+        ["tar", "--zstd", "-xf", str(archive), "-C", str(temporary)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if extracted.returncode:
+        shutil.rmtree(temporary)
+        return BundledAssets(
+            status_reason=(
+                f"解压资产包失败：{archive}；"
+                f"{(extracted.stderr or extracted.stdout).strip()}"
+            )
+        )
+    temporary.rename(asset_root)
+    (asset_root / ".brainafk-assets-ready").write_text(
+        f"archive={archive.resolve()}\n",
+        encoding="utf-8",
+    )
+    if not _assets_ready(asset_root):
+        return BundledAssets(status_reason=f"资产包内容不完整：{asset_root}")
+    return BundledAssets(root=asset_root.resolve(), archive=archive.resolve())
+
+
+def _read_sdk_abi_id(path: Path) -> str:
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("ABI_ID="):
+            return line.split("=", 1)[1].strip()
+    return ""
+
+
+def _resolve_inputs(request: dict[str, Any], asset_workspace: Path) -> InputResolution:
+    hint = request.get("inputs", {}).get("preset_hint_text", "")
+    values = _parse_assignment_notes(str(hint))
+    required = ("URMA_RUNTIME_BUNDLE_PATH", "URMA_KMOD_SDK_PATH")
+    for key in (
+        *required,
+        "EXPECTED_ABI_ID",
+        "UMDK_RUNTIME_SYSROOT_PATH",
+        ASSET_ARCHIVE_ENV_KEY,
+    ):
+        if not values.get(key):
+            values[key] = builder_env(key).strip()
+    values["EXPECTED_ABI_ID"] = values.get("EXPECTED_ABI_ID") or DEFAULT_ABI_ID
+    missing = [key for key in required if not values.get(key)]
+    if missing:
+        assets = _materialize_asset_archive(
+            values.get(ASSET_ARCHIVE_ENV_KEY, ""),
+            asset_workspace,
+        )
+        if assets.status_reason or assets.root is None or assets.archive is None:
+            return InputResolution(
+                values,
+                "缺少 UMDK overlay 基础环境输入："
+                + ", ".join(missing)
+                + "。该 preset 只从资产中消费已构建的 URMA base runtime 和匹配 "
+                "kmod SDK；UMDK payload 会从当前 scan checkout 构建。请设置 "
+                "URMA_RUNTIME_BUNDLE_PATH/URMA_KMOD_SDK_PATH，或设置 "
+                f"{ASSET_ARCHIVE_ENV_KEY} 指向已打包的基础 runtime/SDK 资产。"
+                f"当前资产包不可用：{assets.status_reason}",
+            )
+        values["URMA_RUNTIME_BUNDLE_PATH"] = str(assets.root / "base-runtime")
+        values["URMA_KMOD_SDK_PATH"] = str(
+            assets.root / "base-runtime" / "sdk" / "olk_urma_kmod_sdk"
+        )
+        values["BRAINAFK_UMDK_OVERLAY_ASSET_SOURCE"] = str(assets.archive)
+    for key in required:
+        path = Path(values[key]).expanduser()
+        if not path.exists():
+            return InputResolution(values, f"UMDK overlay 输入路径不存在：{key}={path}")
+        values[key] = str(path.resolve())
+    runtime_root = Path(values["URMA_RUNTIME_BUNDLE_PATH"])
+    if not (runtime_root / "rootfs.cpio").is_file():
+        return InputResolution(
+            values,
+            "UMDK overlay base runtime 不完整："
+            f"URMA_RUNTIME_BUNDLE_PATH={runtime_root} 缺少 rootfs.cpio",
+        )
+    sdk_root = Path(values["URMA_KMOD_SDK_PATH"])
+    abi_manifest = sdk_root / "abi-manifest.env"
+    if not abi_manifest.is_file():
+        return InputResolution(
+            values,
+            "UMDK overlay kmod SDK 不完整："
+            f"URMA_KMOD_SDK_PATH={sdk_root} 缺少 abi-manifest.env",
+        )
+    actual_abi = _read_sdk_abi_id(abi_manifest)
+    expected_abi = values.get("EXPECTED_ABI_ID", "")
+    if expected_abi and actual_abi != expected_abi:
+        return InputResolution(
+            values,
+            f"UMDK overlay kmod SDK ABI 不匹配：expected {expected_abi}, "
+            f"got {actual_abi or '<empty>'}",
+        )
+    raw_sysroot = values.get("UMDK_RUNTIME_SYSROOT_PATH", "")
+    if raw_sysroot:
+        path = Path(raw_sysroot).expanduser()
+        if not path.exists():
+            return InputResolution(
+                values,
+                f"UMDK overlay 可选输入路径不存在：UMDK_RUNTIME_SYSROOT_PATH={path}",
+            )
+        values["UMDK_RUNTIME_SYSROOT_PATH"] = str(path.resolve())
+    return InputResolution(values)
+
+
+def _self_test_input_resolution(request: dict[str, Any], workspace: Path) -> None:
+    input_root = workspace / "self-test-overlay-inputs"
+    runtime_root = input_root / "base-runtime"
+    sdk_root = runtime_root / "sdk" / "olk_urma_kmod_sdk"
+    sysroot = input_root / "runtime-sysroot"
+    sdk_root.mkdir(parents=True, exist_ok=True)
+    sysroot.mkdir(parents=True, exist_ok=True)
+    (runtime_root / "rootfs.cpio").write_bytes(b"pocbox self-test\n")
+    (sdk_root / "abi-manifest.env").write_text(
+        f"ABI_ID={DEFAULT_ABI_ID}\n",
+        encoding="utf-8",
+    )
+
+    def request_with_expected_abi(expected: str) -> dict[str, Any]:
+        candidate = {
+            key: value.copy() if isinstance(value, dict) else value
+            for key, value in request.items()
+        }
+        candidate["inputs"] = dict(request["inputs"])
+        candidate["inputs"]["preset_hint_text"] = (
+            f"URMA_RUNTIME_BUNDLE_PATH={runtime_root}\n"
+            f"URMA_KMOD_SDK_PATH={sdk_root}\n"
+            f"EXPECTED_ABI_ID={expected}\n"
+            f"UMDK_RUNTIME_SYSROOT_PATH={sysroot}\n"
+        )
+        return candidate
+
+    matched = _resolve_inputs(
+        request_with_expected_abi(DEFAULT_ABI_ID),
+        input_root / "matched-assets",
+    )
+    if matched.status_reason:
+        raise ValueError(
+            f"UMDK overlay self-test ABI match was rejected: {matched.status_reason}"
+        )
+    mismatched = _resolve_inputs(
+        request_with_expected_abi("pocbox-deliberate-abi-mismatch"),
+        input_root / "mismatched-assets",
+    )
+    if "ABI 不匹配" not in mismatched.status_reason:
+        raise ValueError(
+            "UMDK overlay self-test did not reject an ABI mismatch: "
+            f"{mismatched.status_reason or '<no error>'}"
+        )
+
+    archive_workspace = input_root / "archive-assets"
+    unset_archive = _materialize_asset_archive("", archive_workspace)
+    if ASSET_ARCHIVE_ENV_KEY not in unset_archive.status_reason:
+        raise ValueError("UMDK overlay self-test did not reject an unset asset archive")
+    missing_archive = _materialize_asset_archive(
+        str(input_root / "missing-assets.tar.zst"),
+        archive_workspace,
+    )
+    if "找不到资产包" not in missing_archive.status_reason:
+        raise ValueError(
+            "UMDK overlay self-test did not reject a missing asset archive"
+        )
+    lfs_archive = input_root / "assets-lfs-pointer.tar.zst"
+    lfs_archive.write_text(
+        "version https://git-lfs.github.com/spec/v1\n"
+        "oid sha256:0000000000000000000000000000000000000000000000000000000000000000\n"
+        "size 1\n",
+        encoding="utf-8",
+    )
+    lfs_result = _materialize_asset_archive(str(lfs_archive), archive_workspace)
+    if "Git LFS pointer" not in lfs_result.status_reason:
+        raise ValueError("UMDK overlay self-test did not reject a Git LFS pointer")
+    if not _unsafe_tar_member(["../escape"]) or not _unsafe_tar_member(["/absolute"]):
+        raise ValueError("UMDK overlay self-test did not reject unsafe archive paths")
+
+
+def _run_host_healthcheck(runtime_root: Path) -> BuildExecution:
+    script = RESOURCE_ROOT / "scripts" / "check-umdk-overlay-env.sh"
+    log_path = runtime_root / "logs" / "check-umdk-overlay-env.log"
+    completed = subprocess.run(
+        ["bash", str(script)],
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env={**os.environ, "OUTPUT_ROOT": str(runtime_root)},
+        check=False,
+    )
+    log_path.write_text(
+        "$ "
+        + " ".join(["bash", str(script)])
+        + "\n"
+        + completed.stdout
+        + f"\nexit_code={completed.returncode}\n",
+        encoding="utf-8",
+    )
+    if completed.returncode:
+        return BuildExecution(
+            False,
+            "UMDK overlay runtime 主机侧 healthcheck 失败。",
+            [f"healthcheck 日志：{log_path}"],
+            f"UMDK overlay healthcheck 以 {completed.returncode} 退出；见 {log_path}",
+        )
+    try:
+        payload = json.loads(completed.stdout)
+    except json.JSONDecodeError:
+        payload = {}
+    return BuildExecution(
+        True,
+        "UMDK overlay runtime 主机侧 healthcheck 通过。",
+        [f"healthcheck 日志：{log_path}"],
+        host_health_json=payload,
+    )
+
+
+def _run_builder(
+    request: dict[str, Any],
+    *,
+    build_workspace: Path,
+    runtime_root: Path,
+) -> BuildExecution:
+    script = RESOURCE_ROOT / "scripts" / "build-overlay.sh"
+    if not script.is_file():
+        return BuildExecution(
+            False,
+            "UMDK overlay builder 脚本缺失。",
+            [],
+            f"缺少 builder 脚本：{script}",
+        )
+    inputs = _resolve_inputs(request, build_workspace / "assets")
+    if inputs.status_reason:
+        return BuildExecution(
+            False,
+            "UMDK overlay preset 缺少基础 runtime/SDK 输入。",
+            [],
+            inputs.status_reason,
+        )
+    workspace = Path(str(request["workspace"]["path"])).resolve()
+    log_path = runtime_root / "logs" / "build-umdk-urma-overlay.log"
+    asset_source = inputs.values.get("BRAINAFK_UMDK_OVERLAY_ASSET_SOURCE", "")
+    process_env = {
+        **os.environ,
+        **_build_environment(request),
+        **inputs.values,
+        "UMDK_REPO_PATH": str(Path(str(request["source"]["path"])).resolve()),
+        "BUILD_WORKSPACE": str(build_workspace),
+        "OUTPUT_ROOT": str(runtime_root),
+    }
+    timeout = int(
+        builder_env("UMDK_OVERLAY_BUILD_TIMEOUT_SECONDS")
+        or DEFAULT_TIMEOUT_SECONDS
+    )
+    try:
+        with log_path.open("w", encoding="utf-8", errors="replace") as log:
+            completed = subprocess.run(
+                ["bash", str(script)],
+                cwd=workspace,
+                env=process_env,
+                text=True,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=timeout,
+                check=False,
+            )
+    except subprocess.TimeoutExpired as exc:
+        with log_path.open("a", encoding="utf-8", errors="replace") as log:
+            log.write(
+                f"\nUMDK overlay builder timed out after {exc.timeout} seconds.\n"
+            )
+        return BuildExecution(
+            False,
+            "UMDK overlay builder 超时。",
+            [f"构建日志：{log_path}"],
+            f"UMDK overlay builder 在 {exc.timeout} 秒后超时",
+            asset_source=asset_source,
+        )
+    except OSError as exc:
+        log_path.write_text(str(exc), encoding="utf-8", errors="replace")
+        return BuildExecution(
+            False,
+            "UMDK overlay builder 在执行前失败。",
+            [f"构建日志：{log_path}"],
+            f"UMDK overlay builder 执行前失败：{exc}",
+            asset_source=asset_source,
+        )
+    if completed.returncode:
+        return BuildExecution(
+            False,
+            "UMDK overlay builder 失败。",
+            [f"构建日志：{log_path}"],
+            f"UMDK overlay builder 以 {completed.returncode} 退出；见 {log_path}",
+            asset_source=asset_source,
+        )
+    health = _run_host_healthcheck(runtime_root)
+    if not health.success:
+        return BuildExecution(
+            False,
+            health.summary,
+            health.notes,
+            health.status_reason,
+            health.host_health_json,
+            asset_source,
+        )
+    return BuildExecution(
+        True,
+        "已准备 UMDK URMA overlay QEMU 运行环境。",
+        [
+            f"构建日志：{log_path}",
+            *([f"外部资产包：{asset_source}"] if asset_source else []),
+            "已完成 overlay rootfs、ums.ko、UMDK full source payload 和主机侧 bundle healthcheck。",
+        ],
+        host_health_json=health.host_health_json,
+        asset_source=asset_source,
+    )
+
+
+def _kernel_contract(runtime_root: Path) -> dict[str, object]:
+    launchers = [
+        path.relative_to(runtime_root).as_posix()
+        for path in (runtime_root / "start-qemu.sh", runtime_root / "run-qemu.sh")
+        if path.is_file()
+    ]
+    kernels = [
+        path.relative_to(runtime_root).as_posix()
+        for path in (
+            runtime_root / "Image",
+            runtime_root / "build" / "arch" / "arm64" / "boot" / "Image",
+        )
+        if path.is_file()
+    ]
+    rootfs = [
+        path.relative_to(runtime_root).as_posix()
+        for path in (runtime_root / "rootfs.cpio", runtime_root / "rootfs.cpio.gz")
+        if path.is_file()
+    ]
+    modules = [
+        path.relative_to(runtime_root).as_posix()
+        for path in sorted(runtime_root.rglob("*.ko"))[:100]
+    ]
+    vmlinux = [
+        path.relative_to(runtime_root).as_posix()
+        for path in (runtime_root / "vmlinux", runtime_root / "build" / "vmlinux")
+        if path.is_file()
+    ]
+    missing = []
+    if not launchers:
+        missing.append("qemu_launcher")
+    if not kernels:
+        missing.append("kernel_image")
+    if not rootfs:
+        missing.append("rootfs_or_initramfs")
+    detected = bool(launchers or kernels or rootfs or modules)
+    return {
+        "detected": detected,
+        "ready": detected and not missing,
+        "launcher_paths": launchers,
+        "kernel_image_paths": kernels,
+        "rootfs_paths": rootfs,
+        "module_paths": modules,
+        "vmlinux_paths": vmlinux,
+        "missing_required": missing if detected else [],
+    }
+
+
+def _write_synthetic_runtime(runtime_root: Path) -> None:
+    files = (
+        "start-qemu.sh",
+        "build/arch/arm64/boot/Image",
+        "build/vmlinux",
+        "rootfs.cpio",
+        "modules/ums.ko",
+    )
+    for relative in files:
+        path = runtime_root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"pocbox self-test\n")
+    (runtime_root / "start-qemu.sh").chmod(0o755)
+
+
+def _self_test_kernel_contract(runtime_root: Path) -> dict[str, object]:
+    _write_synthetic_runtime(runtime_root)
+    ready = _kernel_contract(runtime_root)
+    if not ready["ready"]:
+        raise ValueError(f"synthetic UMDK overlay runtime is not ready: {ready}")
+    kernel = runtime_root / "build" / "arch" / "arm64" / "boot" / "Image"
+    kernel.unlink()
+    missing = _kernel_contract(runtime_root)
+    if "kernel_image" not in missing["missing_required"]:
+        raise ValueError(
+            "kernel contract did not reject a synthetic runtime without kernel image"
+        )
+    kernel.write_bytes(b"pocbox self-test\n")
+    restored = _kernel_contract(runtime_root)
+    if not restored["ready"]:
+        raise ValueError(
+            f"restored synthetic UMDK overlay runtime is not ready: {restored}"
+        )
+    return restored
+
+
+def _read_overlay_manifest(runtime_root: Path) -> dict[str, str]:
+    path = runtime_root / "artifacts" / "overlay-manifest.env"
+    if not path.is_file():
+        return {}
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip()
+    return values
+
+
+def _resolve_git_commit(path: Path) -> str:
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=path,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return ""
+    return completed.stdout.strip() if completed.returncode == 0 else ""
+
+
+def _manifest(
+    request: dict[str, Any],
+    *,
+    project_path: Path,
+    runtime_root: Path,
+    build_workspace: Path,
+    contract: dict[str, object],
+    status: str,
+    status_reason: str,
+    build: BuildExecution,
+) -> dict[str, object]:
+    scripts = runtime_root / "scripts"
+    overlay = _read_overlay_manifest(runtime_root)
+    cam_supported = overlay.get("CAM_STATUS", "") == "built"
+    unsupported = [
+        "real UDMA hardware behavior",
+        "UMMU SVA behavior",
+        "DMA data movement",
+        "real UB fabric behavior",
+        "real UMS transparent TCP acceleration",
+    ]
+    if not cam_supported:
+        unsupported.append("CAM/ASC/Ascend operator behavior")
+    return {
+        "schema_version": 1,
+        "environment_id": request["execution"]["environment_id"],
+        "preset_key": PRESET_KEY,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "umdk_checkout": str(project_path),
+        "umdk_commit": request["source"]["commit"] or _resolve_git_commit(project_path),
+        "runtime_status": status,
+        "runtime_status_reason": status_reason,
+        "build_workspace": str(build_workspace),
+        "asset_source": build.asset_source,
+        "build_success": build.success,
+        "contract_ready": contract["ready"],
+        "entrypoints": [
+            {
+                "name": "start_qemu",
+                "kind": "script",
+                "path": str(runtime_root / "start-qemu.sh"),
+            },
+            {
+                "name": "check_overlay_env",
+                "kind": "script",
+                "path": str(scripts / "check-umdk-overlay-env.sh"),
+            },
+            {
+                "name": "check_urma_env",
+                "kind": "script",
+                "path": str(scripts / "check-urma-env.sh"),
+            },
+            {
+                "name": "build_poc_initramfs",
+                "kind": "script",
+                "path": str(scripts / "build-poc-initramfs.sh"),
+            },
+            {"name": "run_poc", "kind": "script", "path": str(scripts / "run-poc.sh")},
+        ],
+        "runtime_paths": {
+            "runtime_root": str(runtime_root),
+            "qemu_launcher": str(runtime_root / "start-qemu.sh"),
+            "modules_dir": str(runtime_root / "modules"),
+            "rootfs_cpio": str(runtime_root / "rootfs.cpio"),
+            "module_load_order": str(
+                runtime_root / "artifacts" / "module-load-order.txt"
+            ),
+        },
+        "overlay": overlay,
+        "host_health": build.host_health_json or {},
+        "capabilities": {
+            "kernel_qemu_runtime_ready": contract["ready"],
+            "umdk_full_source_payload": True,
+            "umdk_cam_payload": cam_supported,
+            "cam_asc_supported": cam_supported,
+            "umdk_ulock_payload": True,
+            "umdk_urma_payload": True,
+            "umdk_urpc_payload": True,
+            "umdk_usock_payload": True,
+            "dlock_userspace_payload": True,
+            "ums_userspace_payload": True,
+            "ums_kernel_module": True,
+            "qemu_simulator": True,
+            "real_hardware_supported": False,
+            "udma_sva_supported": False,
+            "real_ums_transparent_tcp_acceleration_supported": False,
+        },
+        "available_binaries": {
+            "urma": ["urma_admin", "urma_ping", "urma_perftest", "urma_sample"],
+            "dlock": [
+                "dlock_primary_test",
+                "dlock_client_test",
+                "dlock_client_object_test",
+            ],
+            "urpc_umq": [
+                "urpc_admin",
+                "urpc_framework_example",
+                "urpc_framework_perftest",
+                "umq_example",
+                "umq_perftest",
+            ],
+            "ums": ["ums_agent", "ums_run", "libums-preload.so", "ums.ko"],
+            "artifact_lists": [
+                "artifacts/umdk-user-payload-list.txt",
+                "artifacts/module-list.txt",
+            ],
+        },
+        "unsupported_capabilities": unsupported,
+        "phase5_guidance": (
+            "必须在准备好的 QEMU overlay runtime 中验证 UMDK PoC，不能在 host 上替代。"
+            "默认使用 scripts/run-poc.sh <guest-command> 将 PoC 命令写入一次性 "
+            "initramfs 并启动 QEMU；需要多文件或自定义 initramfs 时，先用 "
+            "scripts/build-poc-initramfs.sh 生成 rootfs-poc.cpio，再设置 "
+            "BRAINAFK_INITRD_PATH 后运行 start-qemu.sh。host 侧 healthcheck 只证明 "
+            "bundle 布局可用，validated 证据必须来自 guest/QEMU 串口日志、PoC 输出和 "
+            f"runtime artifacts。{AVAILABLE_BINARIES_GUIDANCE}当前环境默认不支持 "
+            "CAM/ASC/Ascend operator 验证；只有 environment_manifest.json 中 "
+            "CAM_STATUS=built 时才可把 CAM 相关路径作为可验证能力。"
+        ),
+    }
+
+
+def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
+    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
+        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
+    _validate_required_resources()
+    project_path = Path(str(request["source"]["path"])).resolve()
+    workspace = Path(str(request["workspace"]["path"])).resolve()
+    build_workspace = workspace / "umdk_urma_overlay_build"
+    if build_workspace.exists():
+        shutil.rmtree(build_workspace)
+    runtime_root = prepare_runtime_root(request)
+    build_workspace.mkdir(parents=True)
+    if self_test:
+        _self_test_input_resolution(request, build_workspace)
+    build = (
+        BuildExecution(
+            True,
+            "已准备 UMDK URMA overlay QEMU 运行环境。",
+            [],
+            host_health_json={},
+        )
+        if self_test
+        else _run_builder(
+            request,
+            build_workspace=build_workspace,
+            runtime_root=runtime_root,
+        )
+    )
+    contract = (
+        _self_test_kernel_contract(runtime_root)
+        if self_test
+        else _kernel_contract(runtime_root)
+    )
+    ready = build.success and bool(contract["ready"])
+    status = "ready" if ready else "failed"
+    missing = ", ".join(str(item) for item in contract["missing_required"])
+    status_reason = (
+        ""
+        if ready
+        else (
+            build.status_reason
+            or f"UMDK overlay builder 未产出完整 QEMU runtime，缺少：{missing or 'required runtime artifacts'}。"
+        )
+    )
+    manifest = _manifest(
+        request,
+        project_path=project_path,
+        runtime_root=runtime_root,
+        build_workspace=build_workspace,
+        contract=contract,
+        status=status,
+        status_reason=status_reason,
+        build=build,
+    )
+    (runtime_root / "environment_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    handle = empty_handle()
+    handle.update(
+        {
+            "path": str(runtime_root),
+            "copyable": False,
+            "notes": "每个 PoC/repair session 使用独立的 runtime 副本启动 QEMU。",
+        }
+    )
+    notes = [
+        "UMDK URMA overlay preset 使用确定性的本地脚本 builder，不走通用 phase2 deploy agent。",
+        "该 preset 消费已构建的 URMA base runtime 和 kmod SDK，不会重建完整 OLK 内核。",
+        "UMDK ulock/urma/urpc/usock payload 必须从当前 scan checkout 构建；"
+        "CAM/ASC 会尽力构建，缺少 ASC 环境时记录为 unsupported。",
+        *build.notes,
+    ]
+    if status_reason:
+        notes.append(status_reason)
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "status": status,
+        "status_reason": status_reason,
+        "summary": build.summary,
+        "notes": notes,
+        "source_commit": str(request["source"]["commit"]),
+        "runtime": {
+            "kind": "local_dir",
+            "mode": "dynamic",
+            "readme_md": (
+                "这是面向 UMDK 的 URMA overlay QEMU 运行环境。Phase2 已基于当前 "
+                "UMDK checkout、URMA base runtime 和匹配 kmod SDK 构建 overlay。"
+                "PoC/repair 必须使用该 runtime 的 QEMU 启动器验证；每个 session "
+                "使用独立 runtime 副本，最多支持 4 并发。"
+                f"{AVAILABLE_BINARIES_GUIDANCE}"
+            ),
+            "poc_requirements_md": (
+                "必须在准备好的 UMDK URMA overlay QEMU runtime 中验证，不要在 host 上把 "
+                "UMDK userspace 或 AF/driver 行为当作真实复现证据。\n\n"
+                "- 通过 runtime 的 QEMU launcher 启动 guest，并在 guest/runtime contract "
+                "提供的路径中收集证据。\n"
+                f"- {AVAILABLE_BINARIES_GUIDANCE}\n"
+                "- 当前环境不支持 CAM/ASC/Ascend operator 相关验证；此类路径必须标记为 "
+                "blocked，除非 environment_manifest.json 明确显示 CAM_STATUS=built。\n"
+                "- 这个 runtime 只证明 simulator/device/module/userspace payload 边界；"
+                "真实 UDMA 硬件、SVA、DMA datapath、UB fabric 或真实 UMS 透明 TCP 加速"
+                "要求必须如实标记为 blocked，除非环境指南明确说明已经扩展支持。"
+            ),
+            "profile": "umdk-urma-overlay-qemu",
+            "labels": ["umdk", "urma", "qemu", "openEuler", "arm64", "kasan"],
+            "manifest_path": "environment_manifest.json",
+            "handle": handle,
+            "lifecycle": {
+                "isolation": "clone_per_poc",
+                "clone_strategy": "copy_dir",
+                "max_parallelism": 4,
+                "clone_root_dir": "",
+                "init_policy": "fresh_runtime",
+                "reset_policy": "discard_runtime",
+            },
+            "healthcheck": {},
+            "kernel_qemu_runtime": contract,
+            "extensions": {},
+        },
+    }
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_builder_cli(prepare))

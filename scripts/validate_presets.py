@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -156,6 +157,35 @@ def validate_manifest(
         if path.is_symlink():
             errors.append(f"{manifest_path}: symlinks are not allowed: {path}")
 
+    builder = manifest.get("builder")
+    if isinstance(builder, dict):
+        entrypoint_value = builder.get("entrypoint")
+        if isinstance(entrypoint_value, str):
+            entrypoint = preset_root / entrypoint_value
+            try:
+                entrypoint.resolve().relative_to(preset_root.resolve())
+            except (OSError, ValueError):
+                errors.append(
+                    f"{manifest_path}: builder entrypoint escapes preset directory: "
+                    f"{entrypoint_value}"
+                )
+            else:
+                if not entrypoint.is_file():
+                    errors.append(
+                        f"{manifest_path}: builder entrypoint does not exist: "
+                        f"{entrypoint_value}"
+                    )
+                elif entrypoint.is_symlink():
+                    errors.append(
+                        f"{manifest_path}: builder entrypoint must not be a symlink: "
+                        f"{entrypoint_value}"
+                    )
+                elif not os.access(entrypoint, os.X_OK):
+                    errors.append(
+                        f"{manifest_path}: builder entrypoint is not executable: "
+                        f"{entrypoint_value}"
+                    )
+
     referenced_skills: set[str] = set()
     variants = manifest.get("variants")
     if isinstance(variants, list):
@@ -237,7 +267,46 @@ def validate_repository(
                 known_skills,
             )
         )
+    errors.extend(validate_builder_references(production))
     return errors, production, examples
+
+
+def validate_builder_references(manifest_paths: list[Path]) -> list[str]:
+    manifests: dict[str, tuple[Path, dict[str, Any]]] = {}
+    for manifest_path in manifest_paths:
+        try:
+            manifest = load_yaml(manifest_path)
+        except (OSError, yaml.YAMLError, ValueError):
+            continue
+        preset_key = manifest.get("preset_key")
+        if isinstance(preset_key, str):
+            manifests[preset_key] = (manifest_path, manifest)
+
+    errors: list[str] = []
+    for manifest_path, manifest in manifests.values():
+        variants = manifest.get("variants")
+        if not isinstance(variants, list):
+            continue
+        for variant in variants:
+            if not isinstance(variant, dict):
+                continue
+            builder_key = variant.get("builder_preset_key")
+            if not isinstance(builder_key, str):
+                continue
+            target = manifests.get(builder_key)
+            if target is None:
+                errors.append(
+                    f"{manifest_path}: builder_preset_key references unknown "
+                    f"production preset: {builder_key}"
+                )
+                continue
+            target_path, target_manifest = target
+            if not isinstance(target_manifest.get("builder"), dict):
+                errors.append(
+                    f"{manifest_path}: builder_preset_key target does not declare "
+                    f"a builder: {target_path}"
+                )
+    return errors
 
 
 def main() -> int:

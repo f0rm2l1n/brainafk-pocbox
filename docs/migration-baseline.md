@@ -1,5 +1,9 @@
 # Preset migration baseline
 
+本文记录首次逐字节资源迁移的历史基线，不是当前 catalog 清单。当前 catalog 已删除
+External 伪 preset 和废弃的 JiuwenClaw classic preset，并为保留的 production preset
+补齐 `pocbox.prepare.v1` builder。
+
 本次迁移以 `brainafk` 的 `main_rust` 分支为唯一内容基线：
 
 | 项目 | 值 |

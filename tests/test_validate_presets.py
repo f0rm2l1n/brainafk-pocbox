@@ -6,7 +6,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.validate_presets import SCHEMA_PATH, validate_repository
+from scripts.validate_presets import (
+    SCHEMA_PATH,
+    validate_builder_references,
+    validate_repository,
+)
 
 
 def write_preset(
@@ -256,3 +260,67 @@ def test_rejects_global_skill_name_collision(tmp_path: Path) -> None:
 
     errors = errors_for(tmp_path)
     assert any("also defined at" in error for error in errors)
+
+
+def test_accepts_executable_prepare_builder(tmp_path: Path) -> None:
+    preset_root = write_preset(tmp_path, "sample_target", skill_references=[])
+    manifest_path = preset_root / "preset.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["builder"] = {
+        "protocol": "pocbox.prepare.v1",
+        "entrypoint": "builder/prepare",
+    }
+    manifest_path.write_text(
+        yaml.safe_dump(manifest, sort_keys=False),
+        encoding="utf-8",
+    )
+    entrypoint = preset_root / "builder" / "prepare"
+    entrypoint.parent.mkdir()
+    entrypoint.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    entrypoint.chmod(0o755)
+
+    assert errors_for(tmp_path) == []
+
+
+def test_rejects_missing_prepare_builder(tmp_path: Path) -> None:
+    preset_root = write_preset(tmp_path, "sample_target", skill_references=[])
+    manifest_path = preset_root / "preset.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["builder"] = {
+        "protocol": "pocbox.prepare.v1",
+        "entrypoint": "builder/prepare",
+    }
+    manifest_path.write_text(
+        yaml.safe_dump(manifest, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    assert any(
+        "builder entrypoint does not exist" in error for error in errors_for(tmp_path)
+    )
+
+
+def test_builder_alias_must_reference_production_builder(tmp_path: Path) -> None:
+    source = tmp_path / "sample_product" / "preset.yaml"
+    source.parent.mkdir()
+    source.write_text(
+        yaml.safe_dump(
+            {
+                "preset_key": "sample_product",
+                "variants": [
+                    {
+                        "variant_key": "alternate",
+                        "builder_preset_key": "missing_builder",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    errors = validate_builder_references([source])
+
+    assert errors == [
+        f"{source}: builder_preset_key references unknown production preset: "
+        "missing_builder"
+    ]

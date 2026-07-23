@@ -8,18 +8,19 @@ The external asset input is only the base environment support layer:
 - `base-runtime/rootfs.cpio`
 - `base-runtime/sdk/olk_urma_kmod_sdk/abi-manifest.env`
 
-Pass the asset archive through the BrainAFK service process environment:
+Pass the asset archive in the preset hint as `KEY=value`, or through the
+adapter-approved builder environment namespace:
 
 ```bash
-UMDK_URMA_ASSET_ARCHIVE_PATH=/path/to/umdk-urma-overlay-min-test-assets.tar.zst
+BRAINAFK_POCBOX_BUILDER_UMDK_URMA_ASSET_ARCHIVE_PATH=/path/to/umdk-urma-overlay-min-test-assets.tar.zst
 ```
 
 Advanced users may provide expanded paths instead:
 
 ```bash
-URMA_RUNTIME_BUNDLE_PATH=/path/to/exported/euler_urma_runtime
-URMA_KMOD_SDK_PATH=/path/to/exported/euler_urma_runtime/sdk/olk_urma_kmod_sdk
-EXPECTED_ABI_ID=olk-6.6-a839ff-urma-kasan-arm64
+BRAINAFK_POCBOX_BUILDER_URMA_RUNTIME_BUNDLE_PATH=/path/to/exported/euler_urma_runtime
+BRAINAFK_POCBOX_BUILDER_URMA_KMOD_SDK_PATH=/path/to/exported/euler_urma_runtime/sdk/olk_urma_kmod_sdk
+BRAINAFK_POCBOX_BUILDER_EXPECTED_ABI_ID=olk-6.6-a839ff-urma-kasan-arm64
 ```
 
 BrainAFK always builds the UMDK userspace payload from the scan checkout. The

@@ -2,6 +2,9 @@ preset_key: umdk_userspace_asan_docker
 display_name: UMDK
 category: 用户态
 exposure: public
+builder:
+  protocol: pocbox.prepare.v1
+  entrypoint: builder/prepare
 variants:
   - variant_key: umdk_userspace_asan_docker
     display_name: 用户态 ASAN

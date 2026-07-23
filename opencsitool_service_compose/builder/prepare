@@ -1,0 +1,517 @@
+#!/usr/bin/env python3
+"""Prepare the source-built OpenCSITool Docker Compose runtime."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from pocbox_builder import (  # noqa: E402
+    PROTOCOL_VERSION,
+    docker_build_options,
+    empty_handle,
+    prepare_runtime_root,
+    scan_unique_tag_component,
+    shell_exports,
+)
+from pocbox_builder.cli import run_builder_cli  # noqa: E402
+
+
+PRESET_KEY = "opencsitool_service_compose"
+PRESET_ROOT = Path(__file__).resolve().parents[1]
+REQUIRED_SOURCE_PATHS = (
+    "Dockerfile",
+    "docker-compose.yml",
+    "pom.xml",
+    "settings.xml",
+    "src/main/resources/application.yaml",
+)
+SOURCE_COPY_IGNORE_NAMES = {
+    ".git",
+    ".jj",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "__pycache__",
+    "node_modules",
+    "target",
+}
+SERVICES = ["backend", "mysql", "redis", "postgres"]
+PORTS = [
+    {
+        "service": "backend",
+        "container_port": 8003,
+        "host_port": None,
+        "protocol": "tcp",
+        "description": "OpenCSITool 后端 API；健康检查端点为 /opencsitool/actuator/health。",
+    },
+    {
+        "service": "mysql",
+        "container_port": 3306,
+        "host_port": None,
+        "protocol": "tcp",
+        "description": "后端使用的 MySQL 主数据库。",
+    },
+    {
+        "service": "redis",
+        "container_port": 6379,
+        "host_port": None,
+        "protocol": "tcp",
+        "description": "后端使用的 Redis 会话与缓存服务。",
+    },
+    {
+        "service": "postgres",
+        "container_port": 5432,
+        "host_port": None,
+        "protocol": "tcp",
+        "description": "后端第二数据源依赖的 LiteLLM PostgreSQL sidecar。",
+    },
+]
+RELATIONS = [
+    {
+        "source_service": "backend",
+        "target_service": "mysql",
+        "relation": "database",
+        "description": "后端将主业务数据持久化到 MySQL。",
+    },
+    {
+        "source_service": "backend",
+        "target_service": "redis",
+        "relation": "cache",
+        "description": "后端使用 Redis 处理登录/会话与缓存能力。",
+    },
+    {
+        "source_service": "backend",
+        "target_service": "postgres",
+        "relation": "secondary_database",
+        "description": "后端要求 LiteLLM PostgreSQL 数据源可达。",
+    },
+]
+POC_REQUIREMENTS_MD = ""
+BUNDLED_RUNTIME_FILES = (
+    "README.md",
+    "runtime/compose.yaml",
+    "runtime/bootstrap/seed-opencsitool-minimal.sql",
+    "runtime/scripts/health-check.sh",
+    "runtime/scripts/init-mysql.sh",
+    "runtime/scripts/prepare-auth-artifacts.sh",
+    "runtime/scripts/start-stack.sh",
+    "runtime/scripts/stop-stack.sh",
+    "runtime/scripts/validate-stack.sh",
+)
+GENERATED_RUNTIME_FILES = (
+    ".env.runtime.example",
+    "README.md",
+    "compose.yaml",
+    "environment_manifest.json",
+    "bootstrap/seed-opencsitool-minimal.sql",
+    "scripts/health-check.sh",
+    "scripts/init-mysql.sh",
+    "scripts/prepare-auth-artifacts.sh",
+    "scripts/rebuild-images.sh",
+    "scripts/start-stack.sh",
+    "scripts/stop-stack.sh",
+    "scripts/validate-stack.sh",
+)
+
+
+def _assert_files(root: Path, relative_paths: tuple[str, ...], label: str) -> None:
+    missing = [path for path in relative_paths if not (root / path).is_file()]
+    if missing:
+        raise FileNotFoundError(f"{label} is missing required files: {', '.join(missing)}")
+
+
+def _prepare_self_test_source(source_root: Path) -> None:
+    contents = {
+        "Dockerfile": "FROM scratch\n",
+        "docker-compose.yml": "services: {}\n",
+        "pom.xml": "<project />\n",
+        "settings.xml": "<settings />\n",
+        "src/main/resources/application.yaml": "spring: {}\n",
+    }
+    for relative, content in contents.items():
+        path = source_root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+
+def _source_commit(source_root: Path, *, self_test: bool, request_commit: str) -> str:
+    if self_test:
+        return request_commit
+    completed = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=source_root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    commit = completed.stdout.strip()
+    if not commit:
+        raise RuntimeError(f"Could not resolve git HEAD for source checkout: {source_root}")
+    return commit
+
+
+def _validate_source(source_root: Path) -> None:
+    missing = [path for path in REQUIRED_SOURCE_PATHS if not (source_root / path).exists()]
+    if missing:
+        raise FileNotFoundError(
+            "OpenCSITool source checkout is missing required preset inputs: "
+            + ", ".join(missing)
+        )
+
+
+def _copy_source(source_root: Path, runtime_root: Path) -> None:
+    shutil.copytree(
+        source_root,
+        runtime_root / "source_checkout",
+        symlinks=True,
+        ignore=shutil.ignore_patterns(*sorted(SOURCE_COPY_IGNORE_NAMES)),
+    )
+
+
+def _planned_images(
+    request: dict[str, Any], source_commit: str
+) -> dict[str, str]:
+    tag_request = {
+        **request,
+        "source": {**request["source"], "commit": source_commit},
+    }
+    tag = scan_unique_tag_component(tag_request)
+    return {
+        "OPENCSITOOL_BACKEND_IMAGE": f"brainafk/opencsitool-service-backend:{tag}",
+        "OPENCSITOOL_MYSQL_IMAGE": "mysql:8.0.36",
+        "OPENCSITOOL_REDIS_IMAGE": "redis:7.2-alpine",
+        "OPENCSITOOL_POSTGRES_IMAGE": "postgres:16-alpine",
+    }
+
+
+def _write_env(runtime_root: Path, images: dict[str, str]) -> None:
+    lines = [
+        "# scripts/start-stack.sh writes .env.runtime with unique ports per runtime copy.",
+        "# Generated by the PocBox source-build preset materializer.",
+        *(f"{key}={value}" for key, value in sorted(images.items())),
+        "SERVER_PORT=8003",
+        "SPRING_PROFILES_ACTIVE=local",
+        "MYSQL_ROOT_PASSWORD=brainafk_mysql",
+        "DATASOURCE_URL=mysql:3306",
+        "DATASOURCE_USERNAME=root",
+        "DATASOURCE_PASSWORD=brainafk_mysql",
+        "REDIS_IP=redis",
+        "REDIS_PASSWORD=brainafk_redis",
+        "JWT_SECRET=brainafk-jwt-secret",
+        "SECRET_KEY=brainafk-secret-key-123456",
+        "OAUTH_CLIENT_ID=brainafk-client-id",
+        "OAUTH_CLIENT_SECRET=brainafk-client-secret",
+        "GIT_CODE_ACCESS_TOKEN=brainafk-access-token",
+        (
+            "GIT_CODE_REDIRECT_URL="
+            "http://127.0.0.1:8003/opencsitool/rest/v1/oauth2/authorization/callback/gitcode"
+        ),
+        "LOCATION_URL=http://127.0.0.1:8003",
+        "EMAIL_ENABLED=false",
+        "EMAIL_PASSWORD=brainafk-email-password",
+        "MANAGEMENT_HEALTH_MAIL_ENABLED=false",
+        "JOB_ENABLED=false",
+        "JOB_LLM_ENABLED=false",
+        "VOLCENGINE_LLM_API_KEY=brainafk-volcengine",
+        "VOLCENGINE_LLM_ENDPOINT_ID=brainafk-endpoint",
+        "ANALYTICS_PYTHON_BASE_URL=http://127.0.0.1:9",
+        "LITELLM_PROXY_BASE_URL=http://127.0.0.1:9",
+        "LITELLM_PROXY_API_KEY=brainafk-litellm",
+        (
+            "LITELLM_DATASOURCE_JDBC_URL=jdbc:postgresql://postgres:5432/litellm_db"
+            "?connectTimeout=60000&socketTimeout=180000&tcpKeepAlives=true"
+            "&statement_timeout=300000"
+        ),
+        "LITELLM_DATASOURCE_USERNAME=litellm_rw",
+        "LITELLM_PG_PASSWORD=brainafk_pg",
+        "MARKET_SKILLS_STORAGE_PATH=/runtime-data/skills",
+        "MARKET_SKILLS_GIT_CACHE_REPO_PATH=/runtime-data/skill_git_archive",
+        "MARKET_SKILLS_GIT_CACHE_REMOTE_URL=https://invalid.example/opencsitool-skills.git",
+        "SKILL_SECURITY_SCAN_BASE_DIR=/runtime-data/skill_security_scan",
+        "SKILL_SECURITY_SCAN_EVAL_SCRIPT=/bin/true",
+        "SKILL_SECURITY_SCAN_ENV_PATH=/runtime-data/skill_security_scan/.env",
+    ]
+    (runtime_root / ".env.runtime.example").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8"
+    )
+
+
+def _write_rebuild_helper(request: dict[str, Any], runtime_root: Path) -> None:
+    content = f"""#!/usr/bin/env bash
+set -euo pipefail
+{shell_exports(request)}
+runtime_root="$(cd "$(dirname "${{BASH_SOURCE[0]}}")/.." && pwd)"
+source_root="$runtime_root/source_checkout"
+for env_path in "$runtime_root/.env.runtime.example" "$runtime_root/.env.runtime"; do
+  if [ -f "$env_path" ]; then set -a; . "$env_path"; set +a; fi
+done
+docker build "${{brainafk_docker_build_options[@]}}" \
+  "${{brainafk_source_build_args[@]}}" \
+  -t "${{OPENCSITOOL_BACKEND_IMAGE}}" \
+  -f "$source_root/Dockerfile" "$source_root"
+"""
+    path = runtime_root / "scripts" / "rebuild-images.sh"
+    path.write_text(content, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def _run_logged(command: list[str], log_path: Path) -> int:
+    with log_path.open("w", encoding="utf-8") as log:
+        log.write("$ " + " ".join(command) + "\n")
+        log.flush()
+        completed = subprocess.run(
+            command, text=True, stdout=log, stderr=subprocess.STDOUT, check=False
+        )
+        log.write(f"\nexit_code={completed.returncode}\n")
+    return completed.returncode
+
+
+def _build_and_validate(
+    request: dict[str, Any], source_root: Path, runtime_root: Path, images: dict[str, str]
+) -> tuple[bool, str]:
+    backend_image = images["OPENCSITOOL_BACKEND_IMAGE"]
+    command = [
+        "docker",
+        "build",
+        *docker_build_options(request),
+        "-f",
+        str(source_root / "Dockerfile"),
+        "-t",
+        backend_image,
+        str(source_root),
+    ]
+    if _run_logged(
+        command, runtime_root / "logs" / "build-opencsitool-backend-image.log"
+    ):
+        return False, f"docker build 构建 {backend_image} 失败"
+    if _run_logged(
+        ["bash", str(runtime_root / "scripts" / "validate-stack.sh")],
+        runtime_root / "logs" / "validate-opencsitool-stack.log",
+    ):
+        return (
+            False,
+            "OpenCSITool Compose 栈在验证期间构建失败，或未到达预期的 HTTP health endpoint",
+        )
+    return True, ""
+
+
+def _write_manifest(
+    request: dict[str, Any],
+    runtime_root: Path,
+    source_root: Path,
+    source_commit: str,
+    images: dict[str, str],
+    ready: bool,
+    reason: str,
+) -> None:
+    manifest = {
+        "schema_version": 1,
+        "environment": PRESET_KEY,
+        "preset_key": PRESET_KEY,
+        "environment_id": request["execution"]["environment_id"],
+        "generated_at": datetime.now(UTC).isoformat(),
+        "project_commit": source_commit,
+        "runtime_status": "ready" if ready else "failed",
+        "runtime_status_reason": reason,
+        "build_success": ready,
+        "build_status_reason": reason,
+        "entrypoints": [
+            {"name": "start_stack", "kind": "script", "path": "scripts/start-stack.sh"},
+            {"name": "stop_stack", "kind": "script", "path": "scripts/stop-stack.sh"},
+            {"name": "health_check", "kind": "script", "path": "scripts/health-check.sh"},
+            {
+                "name": "rebuild_images",
+                "kind": "script",
+                "path": "scripts/rebuild-images.sh",
+            },
+        ],
+        "capabilities": {
+            "docker_compose": True,
+            "dynamic_host_ports": True,
+            "phase5_parallel_clone_copy": True,
+            "source_build": True,
+            "backend_http_service": True,
+            "mysql_sidecar": True,
+            "redis_sidecar": True,
+            "postgres_sidecar": True,
+            "baseline_stack_validation_passed": ready,
+        },
+        "services": SERVICES,
+        "service_relations": RELATIONS,
+        "network": {
+            "host_bind_address": "127.0.0.1",
+            "container_ports": [
+                f"{item['service']}:{item['container_port']}/tcp" for item in PORTS
+            ],
+            "url_templates": [
+                "http://127.0.0.1:${BACKEND_HOST_PORT}/opencsitool/actuator/health",
+                "http://127.0.0.1:${BACKEND_HOST_PORT}/opencsitool/swagger-ui/index.html",
+            ],
+        },
+        "runtime_sidecars": {
+            "runtime_urls": "runtime-urls.json",
+            "runtime_auth": "runtime-auth.json",
+            "runtime_auth_env": "runtime-auth.env",
+        },
+        "source_checkout": {"path": str(source_root), "commit": source_commit},
+        "source_build": {
+            "session_source_dirname": "source_checkout",
+            "targets": [
+                {
+                    "service": "backend",
+                    "image_key": "OPENCSITOOL_BACKEND_IMAGE",
+                    "dockerfile": "Dockerfile",
+                    "context": ".",
+                    "build_args": {},
+                    "rebuilt_image_ref": images["OPENCSITOOL_BACKEND_IMAGE"],
+                }
+            ],
+        },
+        "build_outputs": {"images": images},
+        "evidence_paths": {
+            "logs_dir": str(runtime_root / "logs"),
+            "build_log": str(
+                runtime_root / "logs" / "build-opencsitool-backend-image.log"
+            ),
+            "validation_log": str(
+                runtime_root / "logs" / "validate-opencsitool-stack.log"
+            ),
+        },
+        "phase5_guidance": (
+            "使用 BrainAFK 已为当前 lease 启动并持有的 stack，读取 runtime-urls.json "
+            "中的 backend URL；需要认证态时读取 runtime-auth.json 或 runtime-auth.env。"
+            "不要自行启动、替换或停止 stack。"
+        ),
+    }
+    (runtime_root / "environment_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+
+def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
+    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
+        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
+    source_root = Path(str(request["source"]["path"])).expanduser().resolve()
+    if not source_root.is_dir():
+        raise FileNotFoundError(f"OpenCSITool source checkout is not a directory: {source_root}")
+    if self_test:
+        _prepare_self_test_source(source_root)
+    _validate_source(source_root)
+    _assert_files(PRESET_ROOT, BUNDLED_RUNTIME_FILES, "OpenCSITool preset bundle")
+    source_commit = _source_commit(
+        source_root,
+        self_test=self_test,
+        request_commit=str(request["source"]["commit"]),
+    )
+    runtime_root = prepare_runtime_root(request)
+    shutil.copytree(PRESET_ROOT / "runtime", runtime_root, dirs_exist_ok=True, symlinks=True)
+    for script in (runtime_root / "scripts").glob("*.sh"):
+        script.chmod(0o755)
+    readme = (PRESET_ROOT / "README.md").read_text(encoding="utf-8")
+    (runtime_root / "README.md").write_text(readme, encoding="utf-8")
+    _copy_source(source_root, runtime_root)
+    images = _planned_images(request, source_commit)
+    _write_env(runtime_root, images)
+    _write_rebuild_helper(request, runtime_root)
+    ready, reason = (
+        (True, "")
+        if self_test
+        else _build_and_validate(request, source_root, runtime_root, images)
+    )
+    _write_manifest(
+        request, runtime_root, source_root, source_commit, images, ready, reason
+    )
+    if self_test:
+        _assert_files(
+            runtime_root,
+            GENERATED_RUNTIME_FILES,
+            "generated OpenCSITool runtime",
+        )
+        _assert_files(
+            runtime_root / "source_checkout",
+            REQUIRED_SOURCE_PATHS,
+            "generated OpenCSITool source checkout",
+        )
+        manifest = json.loads(
+            (runtime_root / "environment_manifest.json").read_text(encoding="utf-8")
+        )
+        if manifest.get("preset_key") != PRESET_KEY:
+            raise ValueError("OpenCSITool self-test manifest has the wrong preset key")
+        if manifest.get("source_checkout", {}).get("commit") != source_commit:
+            raise ValueError("OpenCSITool self-test manifest lost the source commit")
+    handle = empty_handle()
+    handle.update(
+        {
+            "compose_file": str((runtime_root / "compose.yaml").resolve()),
+            "project_dir": str(runtime_root),
+            "workspace_dir": str(runtime_root),
+            "code_path": str(runtime_root / "source_checkout"),
+            "copyable": True,
+            "reusable": True,
+            "services": SERVICES,
+            "ports": PORTS,
+            "service_relations": RELATIONS,
+            "notes": (
+                "BrainAFK 为每个 finding 激活并持有独立 stack；Phase5 读取 "
+                "runtime-urls.json 和 runtime-auth.json，不管理 stack 生命周期。"
+            ),
+        }
+    )
+    status = "ready" if ready else "failed"
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "status": status,
+        "status_reason": reason,
+        "summary": (
+            "已准备可复用的 OpenCSITool Docker Compose 运行环境。"
+            if ready
+            else "准备 OpenCSITool Docker Compose 运行环境失败。"
+        ),
+        "notes": [
+            "已从所选源码 checkout 构建 backend，并保留精确 Git HEAD。",
+            "运行时包含 backend、MySQL、Redis、PostgreSQL、动态端口、认证态和健康检查。",
+        ],
+        "source_commit": source_commit,
+        "runtime": {
+            "kind": "docker_compose",
+            "mode": "hybrid",
+            "readme_md": readme,
+            "profile": "opencsitool-service-compose",
+            "labels": ["opencsitool", "java", "web", "docker", "compose"],
+            "poc_requirements_md": POC_REQUIREMENTS_MD,
+            "manifest_path": "environment_manifest.json",
+            "handle": handle,
+            "lifecycle": {
+                "isolation": "clone_per_poc",
+                "clone_strategy": "copy_dir",
+                "max_parallelism": max(1, int(request["execution"]["requested_count"])),
+                "clone_root_dir": "",
+                "init_policy": "fresh_runtime",
+                "reset_policy": "discard_runtime",
+            },
+            "healthcheck": {
+                "kind": "http",
+                "url_key": "backend_health_url",
+                "path": "",
+            },
+            "kernel_qemu_runtime": {},
+            "extensions": {
+                "source_checkout": {"path": str(source_root), "commit": source_commit},
+                "build_outputs": {"images": images},
+            },
+        },
+    }
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_builder_cli(prepare))

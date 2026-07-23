@@ -2,6 +2,9 @@ preset_key: libxml2_userspace_asan_docker
 display_name: libxml2
 category: 用户态
 exposure: public
+builder:
+  protocol: pocbox.prepare.v1
+  entrypoint: builder/prepare
 variants:
   - variant_key: default
     display_name: ASAN Docker

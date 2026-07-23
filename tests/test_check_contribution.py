@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import jsonschema
+
+from pocbox_builder import empty_handle
+from scripts.check_contribution import check_production_builders
+
+
+def test_contribution_gate_requires_builder_for_production_preset(
+    tmp_path: Path,
+) -> None:
+    manifest = tmp_path / "sample" / "preset.yaml"
+    manifest.parent.mkdir()
+    manifest.write_text("preset_key: sample\n", encoding="utf-8")
+
+    errors = check_production_builders([manifest])
+
+    assert errors == [
+        f"{manifest}: production preset must declare a pocbox.prepare.v1 builder"
+    ]
+
+
+def test_contribution_gate_accepts_declared_builder(tmp_path: Path) -> None:
+    manifest = tmp_path / "sample" / "preset.yaml"
+    manifest.parent.mkdir()
+    manifest.write_text(
+        "preset_key: sample\n"
+        "builder:\n"
+        "  protocol: pocbox.prepare.v1\n"
+        "  entrypoint: builder/prepare\n",
+        encoding="utf-8",
+    )
+
+    assert check_production_builders([manifest]) == []
+
+
+def test_prepare_result_schema_rejects_docker_runtime_without_reference() -> None:
+    repository_root = Path(__file__).resolve().parents[1]
+    schema = json.loads(
+        (repository_root / "schemas" / "prepare-result.schema.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    result = {
+        "protocol_version": "pocbox.prepare.v1",
+        "status": "ready",
+        "status_reason": "",
+        "summary": "invalid Docker runtime",
+        "notes": [],
+        "source_commit": "",
+        "runtime": {
+            "kind": "docker_single",
+            "mode": "dynamic",
+            "readme_md": "",
+            "poc_requirements_md": "",
+            "profile": "",
+            "labels": [],
+            "manifest_path": "environment_manifest.json",
+            "handle": empty_handle(),
+            "lifecycle": {
+                "isolation": "container_per_poc",
+                "clone_strategy": "none",
+                "max_parallelism": 1,
+                "clone_root_dir": "",
+                "init_policy": "fresh_runtime",
+                "reset_policy": "discard_runtime",
+            },
+            "healthcheck": {},
+            "kernel_qemu_runtime": {},
+            "extensions": {},
+        },
+    }
+
+    errors = list(jsonschema.Draft202012Validator(schema).iter_errors(result))
+
+    assert any("is not one of" in error.message for error in errors)
+    assert any("should be non-empty" in error.message for error in errors)

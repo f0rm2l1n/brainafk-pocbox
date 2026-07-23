@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://brainafk.dev/schemas/pocbox/prepare-request.schema.json",
+  "title": "PocBox prepare request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "preset",
+    "execution",
+    "source",
+    "workspace",
+    "inputs",
+    "settings"
+  ],
+  "properties": {
+    "protocol_version": {
+      "const": "pocbox.prepare.v1"
+    },
+    "preset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "builder_key", "variant_key"],
+      "properties": {
+        "key": {"type": "string", "pattern": "^[a-z][a-z0-9_]{2,63}$"},
+        "builder_key": {"type": "string", "pattern": "^[a-z][a-z0-9_]{2,63}$"},
+        "variant_key": {"type": "string"}
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment_id", "scan_id", "requested_count"],
+      "properties": {
+        "environment_id": {"type": "string", "minLength": 1},
+        "scan_id": {"type": "string"},
+        "requested_count": {"type": "integer", "minimum": 1}
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "commit"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "commit": {"type": "string"}
+      }
+    },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "runtime_output_path"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "runtime_output_path": {"type": "string", "minLength": 1}
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["preset_hint_text"],
+      "properties": {
+        "preset_hint_text": {"type": "string"}
+      }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["build_sources"],
+      "properties": {
+        "build_sources": {"type": "object"}
+      }
+    }
+  }
+}

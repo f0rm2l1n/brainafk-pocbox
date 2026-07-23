@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+"""Prepare the openGauss openEuler Docker runtime."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from pocbox_builder import (  # noqa: E402
+    PROTOCOL_VERSION,
+    builder_env,
+    docker_build_options,
+    empty_handle,
+    prepare_runtime_root,
+    scan_unique_tag_component,
+    shell_exports,
+)
+from pocbox_builder.cli import run_builder_cli  # noqa: E402
+
+
+PRESET_KEY = "opengauss_openeuler_docker"
+PRESET_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_BUILD_TIMEOUT_SECONDS = 21600
+DEFAULT_BINARYLIBS_URL = (
+    "https://opengauss.obs.cn-south-1.myhuaweicloud.com/latest/binarylibs/gcc10.3/"
+    "openGauss-third_party_binarylibs_openEuler_2403_x86_64.tar.gz"
+)
+REPO_COPY_IGNORE_NAMES = {
+    ".git",
+    ".jj",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "__pycache__",
+    "binarylibs",
+    "mppdb_temp_install",
+    "tmp_build",
+}
+REQUIRED_RESOURCES = (
+    ("README.md", False),
+    ("runtime/Dockerfile", False),
+    ("runtime/entrypoint.sh", True),
+)
+
+
+def _check_required_resources() -> None:
+    for relative, executable in REQUIRED_RESOURCES:
+        path = PRESET_ROOT / relative
+        if not path.is_file():
+            raise FileNotFoundError(f"required preset resource is missing: {path}")
+        if executable and not os.access(path, os.X_OK):
+            raise PermissionError(f"required preset resource is not executable: {path}")
+
+
+def _healthcheck_command() -> str:
+    return (
+        'runuser -u "${OG_RUN_USER:-builder}" -- env '
+        'PATH="${GAUSSHOME:-/opt/opengauss}/bin:${PATH}" '
+        '/opt/opengauss/bin/gs_ctl status '
+        '-D "${OG_DATA_DIR:-/var/lib/opengauss/single_node}" >/dev/null'
+    )
+
+
+def _docker_labels(request: dict[str, Any]) -> str:
+    scan_id = str(request["execution"]["scan_id"])
+    labels = {
+        "brainafk.owner": "brainafk",
+        "brainafk.scan_id": scan_id,
+        "brainafk.session_id": "",
+        "brainafk.finding_id": "",
+        "brainafk.task_kind": "preset_run_service",
+        "brainafk.phase": "phase2_deploy",
+    }
+    return " \\\n".join(
+        f'  --label "{key}={value}"' for key, value in labels.items()
+    )
+
+
+def _write_scripts(
+    runtime_root: Path,
+    request: dict[str, Any],
+    binarylibs_url: str,
+) -> None:
+    exports = shell_exports(request)
+    labels = _docker_labels(request)
+    ensure_image = f"""#!/usr/bin/env bash
+set -euo pipefail
+runtime_root="$(cd "$(dirname "${{BASH_SOURCE[0]}}")/.." && pwd)"
+image_tag="$(tr -d '\\r\\n' < "$runtime_root/toolchain/default-image-tag")"
+binarylibs_url="${{BRAINAFK_POCBOX_BUILDER_OPENGAUSS_BINARYLIBS_URL:-$(tr -d '\\r\\n' < "$runtime_root/toolchain/default-binarylibs-url")}}"
+{exports}
+if ! docker image inspect "$image_tag" >/dev/null 2>&1; then
+  docker build "${{brainafk_docker_build_options[@]}}" \
+    "${{brainafk_source_build_args[@]}}" \
+    --build-arg "OPENGAUSS_BINARYLIBS_URL=$binarylibs_url" \
+    -f "$runtime_root/toolchain/Dockerfile" -t "$image_tag" "$runtime_root"
+fi
+printf '%s\\n' "$image_tag"
+"""
+    run_service = f"""#!/usr/bin/env bash
+set -euo pipefail
+runtime_root="$(cd "$(dirname "${{BASH_SOURCE[0]}}")/.." && pwd)"
+runtime_token="$(python3 - "$runtime_root" <<'PY'
+import hashlib
+import sys
+print(hashlib.sha256(sys.argv[1].encode("utf-8")).hexdigest()[:12])
+PY
+)"
+host_port="${{1:-}}"
+if [ -z "$host_port" ]; then
+  host_port="$(python3 - <<'PY'
+import socket
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+    sock.bind(("127.0.0.1", 0))
+    print(sock.getsockname()[1])
+PY
+)"
+fi
+default_container_name="brainafk-opengauss-phase5-${{runtime_token}}"
+container_name="${{2:-$default_container_name}}"
+workspace_dir="${{3:-$runtime_root}}"
+artifact_dir="${{4:-$runtime_root/artifacts}}"
+password="${{5:-OpenGauss_123}}"
+image_tag="$("$runtime_root/scripts/ensure-image.sh")"
+docker rm -f "$container_name" >/dev/null 2>&1 || true
+docker run --rm -d \
+  --name "$container_name" \
+{labels} \
+  -e "OG_PASSWORD=$password" \
+  -p "127.0.0.1:${{host_port}}:5432" \
+  -v "$workspace_dir:/workspace" \
+  -v "$artifact_dir:/artifacts" \
+  "$image_tag"
+printf '127.0.0.1:%s\\n' "$host_port"
+"""
+    stop_service = """#!/usr/bin/env bash
+set -euo pipefail
+runtime_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+runtime_token="$(python3 - "$runtime_root" <<'PY'
+import hashlib
+import sys
+print(hashlib.sha256(sys.argv[1].encode("utf-8")).hexdigest()[:12])
+PY
+)"
+default_container_name="brainafk-opengauss-phase5-${runtime_token}"
+container_name="${1:-$default_container_name}"
+docker rm -f "$container_name" >/dev/null 2>&1 || true
+"""
+    for name, content in {
+        "ensure-image.sh": ensure_image,
+        "run-service.sh": run_service,
+        "stop-service.sh": stop_service,
+    }.items():
+        path = runtime_root / "scripts" / name
+        path.write_text(content, encoding="utf-8")
+        path.chmod(0o755)
+    (runtime_root / "toolchain" / "default-binarylibs-url").write_text(
+        binarylibs_url + "\n",
+        encoding="utf-8",
+    )
+
+
+def _run_real_build(
+    request: dict[str, Any],
+    runtime_root: Path,
+    image_tag: str,
+    binarylibs_url: str,
+) -> tuple[bool, str]:
+    log_path = runtime_root / "logs" / "build-opengauss-runtime.log"
+    timeout_seconds = int(
+        builder_env("OPENGAUSS_BUILD_TIMEOUT_SECONDS")
+        or DEFAULT_BUILD_TIMEOUT_SECONDS
+    )
+    command = [
+        "docker",
+        "build",
+        *docker_build_options(request),
+        "--build-arg",
+        f"OPENGAUSS_BINARYLIBS_URL={binarylibs_url}",
+        "-f",
+        str(runtime_root / "toolchain" / "Dockerfile"),
+        "-t",
+        image_tag,
+        str(runtime_root),
+    ]
+    try:
+        with log_path.open("w", encoding="utf-8", errors="replace") as log:
+            log.write("$ " + " ".join(command) + "\n")
+            log.flush()
+            completed = subprocess.run(
+                command,
+                text=True,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=timeout_seconds,
+                check=False,
+            )
+            log.write(f"\nexit_code={completed.returncode}\n")
+    except subprocess.TimeoutExpired as exc:
+        with log_path.open("a", encoding="utf-8", errors="replace") as log:
+            log.write(f"\nopenGauss Docker builder timed out after {exc.timeout} seconds.\n")
+        return False, f"openGauss Docker builder 在 {exc.timeout} 秒后超时"
+    except OSError as exc:
+        log_path.write_text(str(exc), encoding="utf-8", errors="replace")
+        return False, f"openGauss Docker builder 执行前失败：{exc}"
+    if completed.returncode:
+        return (
+            False,
+            f"openGauss Docker builder 以 {completed.returncode} 退出；见 {log_path}",
+        )
+    return True, ""
+
+
+def _manifest(
+    request: dict[str, Any],
+    runtime_root: Path,
+    image_tag: str,
+    binarylibs_url: str,
+    ready: bool,
+    status: str,
+    reason: str,
+) -> dict[str, Any]:
+    scripts = runtime_root / "scripts"
+    return {
+        "schema_version": 1,
+        "environment_id": request["execution"]["environment_id"],
+        "preset_key": PRESET_KEY,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "project_commit": request["source"]["commit"],
+        "runtime_status": status,
+        "runtime_status_reason": reason,
+        "build_mode": "docker",
+        "build_success": ready,
+        "image_tag": image_tag,
+        "binarylibs_url": binarylibs_url,
+        "runtime_paths": {
+            "root": str(runtime_root),
+            "code": str(runtime_root / "code"),
+            "default_image_tag": str(runtime_root / "toolchain" / "default-image-tag"),
+            "default_binarylibs_url": str(
+                runtime_root / "toolchain" / "default-binarylibs-url"
+            ),
+        },
+        "entrypoints": [
+            {
+                "name": "ensure_image",
+                "kind": "script",
+                "path": str(scripts / "ensure-image.sh"),
+            },
+            {
+                "name": "run_service",
+                "kind": "script",
+                "path": str(scripts / "run-service.sh"),
+            },
+            {
+                "name": "stop_service",
+                "kind": "script",
+                "path": str(scripts / "stop-service.sh"),
+            },
+        ],
+        "command_paths": {
+            "ensure_image": str(scripts / "ensure-image.sh"),
+            "run_service": str(scripts / "run-service.sh"),
+            "stop_service": str(scripts / "stop-service.sh"),
+        },
+        "managed_runtime": {
+            "kind": "docker_single",
+            "image_tag": image_tag,
+            "shell": "bash",
+            "carrier_command": "sleep infinity",
+            "target_command": "exec /usr/local/bin/entrypoint.sh server",
+            "healthcheck": {
+                "kind": "command",
+                "command": _healthcheck_command(),
+            },
+            "container_workdir": "/workspace",
+            "workspace_mount_container_path": "/workspace",
+            "artifact_mount_container_path": "/artifacts",
+            "runtime_data_container_path": "/brainafk-runtime-data",
+            "env": {"OG_PASSWORD": "OpenGauss_123"},
+            "ports": [
+                {
+                    "container_port": 5432,
+                    "protocol": "tcp",
+                    "description": "openGauss database service",
+                }
+            ],
+            "run_as_host_user": False,
+        },
+        "network": {
+            "host_bind_address": "127.0.0.1",
+            "container_ports": ["5432/tcp"],
+            "default_database_host": "127.0.0.1",
+            "default_database_port": 5432,
+        },
+        "container_paths": {
+            "gausshome": "/opt/opengauss",
+            "data_root": "/var/lib/opengauss/single_node",
+            "workspace_root": "/workspace",
+            "artifacts_root": "/artifacts",
+        },
+        "evidence_paths": {
+            "artifacts_dir": str(runtime_root / "artifacts"),
+            "logs_dir": str(runtime_root / "logs"),
+            "build_log": str(runtime_root / "logs" / "build-opengauss-runtime.log"),
+        },
+        "capabilities": {
+            "database_service_ready": ready,
+            "default_superuser": "builder",
+            "default_container_port": 5432,
+        },
+        "phase5_guidance": (
+            "Use the openGauss service already running in the container held by BrainAFK "
+            "for the current lease, and use the lease-provided loopback endpoint to exercise "
+            "openGauss over gsql/libpq. Keep source inspection on the host repo checkout and "
+            "preserve SQL reproducers plus stderr under /artifacts."
+        ),
+    }
+
+
+def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
+    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
+        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
+    _check_required_resources()
+    runtime_root = prepare_runtime_root(request)
+    source_root = Path(str(request["source"]["path"])).resolve()
+    shutil.copytree(
+        source_root,
+        runtime_root / "code",
+        ignore=shutil.ignore_patterns(*sorted(REPO_COPY_IGNORE_NAMES)),
+        symlinks=True,
+    )
+    shutil.copyfile(
+        PRESET_ROOT / "runtime" / "Dockerfile",
+        runtime_root / "toolchain" / "Dockerfile",
+    )
+    shutil.copyfile(
+        PRESET_ROOT / "runtime" / "entrypoint.sh",
+        runtime_root / "toolchain" / "entrypoint.sh",
+    )
+    (runtime_root / "toolchain" / "entrypoint.sh").chmod(0o755)
+    (runtime_root / ".dockerignore").write_text(
+        "artifacts\nenvironment_manifest.json\nlogs\nscripts\n"
+        "default-service-ports\nREADME.md\n",
+        encoding="utf-8",
+    )
+    readme = (PRESET_ROOT / "README.md").read_text(encoding="utf-8")
+    (runtime_root / "README.md").write_text(readme, encoding="utf-8")
+
+    image_tag = (
+        f"brainafk-opengauss-openeuler-{scan_unique_tag_component(request)}:prepared"
+    )
+    binarylibs_url = (
+        builder_env("OPENGAUSS_BINARYLIBS_URL").strip()
+        or DEFAULT_BINARYLIBS_URL
+    )
+    (runtime_root / "toolchain" / "default-image-tag").write_text(
+        image_tag + "\n",
+        encoding="utf-8",
+    )
+    (runtime_root / "default-service-ports").write_text(
+        "5432/tcp\n",
+        encoding="utf-8",
+    )
+    _write_scripts(runtime_root, request, binarylibs_url)
+
+    if self_test:
+        ready, reason = True, ""
+    else:
+        ready, reason = _run_real_build(
+            request,
+            runtime_root,
+            image_tag,
+            binarylibs_url,
+        )
+    status = "ready" if ready else "failed"
+    summary = (
+        "已准备 openGauss openEuler Docker 运行环境。"
+        if ready
+        else "准备 openGauss openEuler Docker 运行环境失败。"
+    )
+    manifest = _manifest(
+        request,
+        runtime_root,
+        image_tag,
+        binarylibs_url,
+        ready,
+        status,
+        reason,
+    )
+    (runtime_root / "environment_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    handle = empty_handle()
+    handle.update(
+        {
+            "docker": {"reference_type": "image", "reference": image_tag},
+            "workspace_dir": "/workspace",
+            "code_path": str(runtime_root / "code"),
+            "reusable": True,
+            "ports": [
+                {
+                    "container_port": 5432,
+                    "host_port": None,
+                    "protocol": "tcp",
+                    "description": "openGauss 数据库服务",
+                    "service": "database",
+                }
+            ],
+            "notes": (
+                "BrainAFK 按 finding 激活并持有 openGauss 容器 lease；Agent 使用"
+                "回环服务入口，通过 gsql/libpq/TCP 与真实数据库服务交互。"
+            ),
+        }
+    )
+    notes = [
+        "openGauss preset 由 PocBox prepare builder 构建和验证。",
+        "BrainAFK 为 Phase5 finding 激活并持有 openGauss 容器 lease。",
+    ]
+    if reason:
+        notes.append(reason)
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "status": status,
+        "status_reason": reason,
+        "summary": summary,
+        "notes": notes,
+        "source_commit": str(request["source"]["commit"]),
+        "runtime": {
+            "kind": "docker_single",
+            "mode": "dynamic",
+            "readme_md": (
+                "这是一个面向 phase5 PoC 的 openGauss 单节点 openEuler Docker "
+                "运行环境。BrainAFK 会按 finding lease 激活并持有容器，并提供"
+                "回环地址上的数据库入口；Agent 通过 gsql/libpq/TCP 与真实数据库"
+                "服务交互，不管理容器生命周期。"
+            ),
+            "profile": "opengauss-single-node",
+            "labels": ["opengauss", "openEuler", "database", "docker"],
+            "poc_requirements_md": "",
+            "manifest_path": "environment_manifest.json",
+            "handle": handle,
+            "lifecycle": {
+                "isolation": "container_per_poc",
+                "clone_strategy": "none",
+                "max_parallelism": 4,
+                "clone_root_dir": "",
+                "init_policy": "fresh_runtime",
+                "reset_policy": "discard_runtime",
+            },
+            "healthcheck": {
+                "kind": "command",
+                "command": _healthcheck_command(),
+            },
+            "kernel_qemu_runtime": {},
+            "extensions": {},
+        },
+    }
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_builder_cli(prepare))

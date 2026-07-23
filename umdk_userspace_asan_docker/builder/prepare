@@ -1,0 +1,526 @@
+#!/usr/bin/env python3
+"""Prepare the UMDK userspace ASAN runtime."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from pocbox_builder import (  # noqa: E402
+    PROTOCOL_VERSION,
+    docker_build_options,
+    empty_handle,
+    prepare_runtime_root,
+    scan_unique_tag_component,
+    shell_exports,
+)
+from pocbox_builder.cli import run_builder_cli  # noqa: E402
+
+
+PRESET_KEY = "umdk_userspace_asan_docker"
+PRESET_ROOT = Path(__file__).resolve().parents[1]
+BUILD_DIR = "/workspace/build/asan"
+WORKSPACE_DIR = "/workspace/code"
+ASAN_OPTIONS = (
+    "detect_leaks=1:halt_on_error=1:abort_on_error=1:symbolize=1:"
+    "verify_asan_link_order=0"
+)
+VALIDATION_TARGETS = (
+    "urma_common",
+    "urma",
+    "tpsa",
+    "dlockm",
+    "dlockc",
+    "dlocks",
+    "urpc",
+    "umq_buf",
+    "umq",
+    "umq_ipc",
+    "umq_ub",
+    "ums-preload",
+)
+REQUIRED_RESOURCES = (
+    ("README.md", False),
+    ("runtime/Dockerfile", False),
+    ("runtime/fake_ub/brainafk_umdk_fake_ub.c", False),
+    ("runtime/fake_ub/check-fake-ub.sh", True),
+)
+
+
+def _check_required_resources() -> None:
+    for relative, executable in REQUIRED_RESOURCES:
+        path = PRESET_ROOT / relative
+        if not path.is_file():
+            raise FileNotFoundError(f"required preset resource is missing: {path}")
+        if executable and not os.access(path, os.X_OK):
+            raise PermissionError(f"required preset resource is not executable: {path}")
+
+
+def _self_test_materialized_runtime(runtime_root: Path, source_root: Path) -> None:
+    fake_ub_c = runtime_root / "fake_ub" / "brainafk_umdk_fake_ub.c"
+    fake_ub_check = runtime_root / "fake_ub" / "check-fake-ub.sh"
+    if not fake_ub_c.is_file():
+        raise FileNotFoundError(f"materialized fake UB source is missing: {fake_ub_c}")
+    if not fake_ub_check.is_file() or not os.access(fake_ub_check, os.X_OK):
+        raise PermissionError(
+            f"materialized fake UB check is missing or not executable: {fake_ub_check}"
+        )
+
+    forbidden = runtime_root.parent / "self-test-forbidden-source-copy"
+    completed = subprocess.run(
+        [
+            str(runtime_root / "scripts" / "validate-build.sh"),
+            str(source_root),
+            str(runtime_root / "validation" / "build"),
+            str(forbidden),
+        ],
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+    )
+    if completed.returncode != 2 or forbidden.exists():
+        if forbidden.exists():
+            shutil.rmtree(forbidden)
+        raise RuntimeError(
+            "validate-build.sh did not reject an out-of-runtime source-copy-root: "
+            f"exit={completed.returncode}, output={completed.stdout.strip()}"
+        )
+
+
+def _configure_command() -> str:
+    return " ".join(
+        [
+            f"mkdir -p {BUILD_DIR}",
+            "&&",
+            "cmake",
+            "-S",
+            "/workspace/code/src",
+            "-B",
+            BUILD_DIR,
+            "-G",
+            '"Unix Makefiles"',
+            "-DCMAKE_BUILD_TYPE=Debug",
+            "-DBUILD_ALL=disable",
+            "-DBUILD_URMA=enable",
+            "-DBUILD_DLOCK=enable",
+            "-DBUILD_URPC=enable",
+            "-DBUILD_UMS=enable",
+            "-DBUILD_UDMA=disable",
+            "-DASAN=enable",
+        ]
+    )
+
+
+def _build_command() -> str:
+    targets = " ".join(VALIDATION_TARGETS)
+    return f'cmake --build {BUILD_DIR} --target {targets} -j"${{JOBS:-$(nproc)}}"'
+
+
+def _write_scripts(runtime_root: Path, request: dict[str, Any]) -> None:
+    exports = shell_exports(request)
+    ensure_image = f"""#!/usr/bin/env bash
+set -euo pipefail
+runtime_root="$(cd "$(dirname "${{BASH_SOURCE[0]}}")/.." && pwd)"
+image_tag="$(tr -d '\\r\\n' < "$runtime_root/toolchain/default-image-tag")"
+{exports}
+if ! docker image inspect "$image_tag" >/dev/null 2>&1; then
+  docker build "${{brainafk_docker_build_options[@]}}" \
+    "${{brainafk_source_build_args[@]}}" \
+    -f "$runtime_root/toolchain/Dockerfile" -t "$image_tag" "$runtime_root"
+fi
+printf '%s\\n' "$image_tag"
+"""
+    validate_build = """#!/usr/bin/env bash
+set -euo pipefail
+runtime_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+image_tag="$(tr -d '\\r\\n' < "$runtime_root/toolchain/default-image-tag")"
+source_root="${1:-}"
+build_root="${2:-$runtime_root/validation/build}"
+validation_root="$(realpath -m "$runtime_root/validation")"
+source_copy_root="$(realpath -m "${3:-$validation_root/source}")"
+if [ -z "$source_root" ]; then
+  echo "usage: validate-build.sh <source-root> [build-root] [source-copy-root]" >&2
+  exit 2
+fi
+case "$source_copy_root" in
+  "$validation_root"/*) ;;
+  *)
+    echo "source-copy-root must stay below $validation_root" >&2
+    exit 2
+    ;;
+esac
+rm -rf "$source_copy_root"
+mkdir -p "$source_copy_root" "$build_root"
+cp -a "$source_root"/. "$source_copy_root"/
+chmod -R u+w "$source_copy_root" || true
+"$runtime_root/scripts/ensure-image.sh" >/dev/null
+docker run --rm --user "$(id -u):$(id -g)" \
+  -v "$source_copy_root:/workspace/code" \
+  -v "$build_root:/workspace/build" \
+  -v "$runtime_root/customization:/workspace/customization:ro" \
+  -w /workspace/code "$image_tag" bash -lc \
+  'bash /workspace/customization/configure.command.sh &&
+   bash /workspace/customization/build.command.sh'
+"""
+    check_fake_ub = """#!/usr/bin/env bash
+set -euo pipefail
+runtime_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+image_tag="$(tr -d '\\r\\n' < "$runtime_root/toolchain/default-image-tag")"
+"$runtime_root/scripts/ensure-image.sh" >/dev/null
+docker run --rm --user "$(id -u):$(id -g)" \
+  -e ASAN_OPTIONS=verify_asan_link_order=0 \
+  -e LD_PRELOAD=/opt/brainafk/umdk-fake-ub/libbrainafk_umdk_fake_ub.so \
+  -e BRAINAFK_UMDK_FAKE_UB_LOG=/tmp/brainafk-umdk-fake-ub.log \
+  "$image_tag" bash /opt/brainafk/umdk-fake-ub/check-fake-ub.sh
+"""
+    for name, content in {
+        "ensure-image.sh": ensure_image,
+        "validate-build.sh": validate_build,
+        "check-fake-ub.sh": check_fake_ub,
+    }.items():
+        path = runtime_root / "scripts" / name
+        path.write_text(content, encoding="utf-8")
+        path.chmod(0o755)
+
+
+def _run_logged(command: list[str], log_path: Path) -> int:
+    with log_path.open("w", encoding="utf-8") as log:
+        log.write("$ " + " ".join(command) + "\n")
+        log.flush()
+        completed = subprocess.run(
+            command,
+            text=True,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+        log.write(f"\nexit_code={completed.returncode}\n")
+    return completed.returncode
+
+
+def _copy_validation_source(source_root: Path, target_root: Path) -> None:
+    shutil.copytree(
+        source_root,
+        target_root,
+        symlinks=True,
+        ignore_dangling_symlinks=True,
+        ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", ".pytest_cache"),
+    )
+
+
+def _run_real_build(
+    request: dict[str, Any],
+    runtime_root: Path,
+    image_tag: str,
+) -> tuple[bool, bool, str]:
+    build_command = [
+        "docker",
+        "build",
+        *docker_build_options(request),
+        "-f",
+        str(runtime_root / "toolchain" / "Dockerfile"),
+        "-t",
+        image_tag,
+        str(runtime_root),
+    ]
+    if _run_logged(
+        build_command,
+        runtime_root / "logs" / "build-umdk-userspace-asan-image.log",
+    ):
+        return False, False, f"docker build 构建 {image_tag} 失败"
+
+    source_root = Path(str(request["source"]["path"])).resolve()
+    validation_source = runtime_root / "validation" / "source"
+    validation_build = runtime_root / "validation" / "build"
+    _copy_validation_source(source_root, validation_source)
+    validation_build.mkdir(parents=True)
+    validation_command = [
+        "docker",
+        "run",
+        "--rm",
+        "--user",
+        f"{os.getuid()}:{os.getgid()}",
+        "-v",
+        f"{validation_source}:/workspace/code",
+        "-v",
+        f"{validation_build}:/workspace/build",
+        "-v",
+        f"{runtime_root / 'customization'}:/workspace/customization:ro",
+        "-w",
+        WORKSPACE_DIR,
+        image_tag,
+        "bash",
+        "-lc",
+        (
+            "bash /workspace/customization/configure.command.sh "
+            "&& bash /workspace/customization/build.command.sh"
+        ),
+    ]
+    if _run_logged(
+        validation_command,
+        runtime_root / "logs" / "validate-umdk-userspace-asan-build.log",
+    ):
+        return True, False, "UMDK 项目级 userspace 验证构建在预制镜像内失败"
+    return True, True, ""
+
+
+def _manifest(
+    request: dict[str, Any],
+    runtime_root: Path,
+    image_tag: str,
+    image_ready: bool,
+    validation_passed: bool,
+    status: str,
+    reason: str,
+) -> dict[str, Any]:
+    customization = runtime_root / "customization"
+    scripts = runtime_root / "scripts"
+    return {
+        "schema_version": 1,
+        "preset_key": PRESET_KEY,
+        "environment_id": request["execution"]["environment_id"],
+        "generated_at": datetime.now(UTC).isoformat(),
+        "project_commit": request["source"]["commit"],
+        "runtime_status": status,
+        "runtime_status_reason": reason,
+        "build_success": image_ready and validation_passed,
+        "build_status_reason": reason,
+        "image_tag": image_tag,
+        "environment_paths": {
+            "root": str(runtime_root),
+            "toolchain_dockerfile": str(runtime_root / "toolchain" / "Dockerfile"),
+            "default_image_tag": str(runtime_root / "toolchain" / "default-image-tag"),
+            "configure_command": str(customization / "configure.command.sh"),
+            "build_command": str(customization / "build.command.sh"),
+        },
+        "entrypoints": [
+            {
+                "name": "ensure_image",
+                "kind": "script",
+                "path": str(scripts / "ensure-image.sh"),
+            },
+            {
+                "name": "validate_build",
+                "kind": "script",
+                "path": str(scripts / "validate-build.sh"),
+            },
+            {
+                "name": "check_fake_ub",
+                "kind": "script",
+                "path": str(scripts / "check-fake-ub.sh"),
+            },
+        ],
+        "command_paths": {
+            "configure_command": str(customization / "configure.command.sh"),
+            "build_command": str(customization / "build.command.sh"),
+            "check_fake_ub": str(scripts / "check-fake-ub.sh"),
+            "check_fake_ub_container": "/opt/brainafk/umdk-fake-ub/check-fake-ub.sh",
+        },
+        "managed_runtime": {
+            "kind": "docker_single",
+            "image_tag": image_tag,
+            "shell": "bash",
+            "carrier_command": "sleep infinity",
+            "target_command": None,
+            "container_workdir": WORKSPACE_DIR,
+            "workspace_mount_container_path": "/workspace",
+            "artifact_mount_container_path": "/artifacts",
+            "runtime_data_container_path": "/brainafk-runtime-data",
+            "env": {
+                "ASAN_OPTIONS": ASAN_OPTIONS,
+                "ASAN_SYMBOLIZER_PATH": "/usr/bin/llvm-symbolizer",
+                "BRAINAFK_UMDK_FAKE_UB_LOG": "/artifacts/brainafk-umdk-fake-ub.log",
+                "LD_PRELOAD": "/opt/brainafk/umdk-fake-ub/libbrainafk_umdk_fake_ub.so",
+            },
+            "ports": [],
+            "run_as_host_user": True,
+            "service_runtime": False,
+        },
+        "container_paths": {
+            "workspace_root": "/workspace",
+            "source_code_root": WORKSPACE_DIR,
+            "build_root": BUILD_DIR,
+            "artifacts_root": "/artifacts",
+            "fake_ub_root": "/opt/brainafk/umdk-fake-ub",
+            "fake_ub_log": "/artifacts/brainafk-umdk-fake-ub.log",
+        },
+        "runtime_paths": {
+            "fake_ub_root": "/opt/brainafk/umdk-fake-ub",
+            "fake_ub_log": "/artifacts/brainafk-umdk-fake-ub.log",
+        },
+        "evidence_paths": {
+            "logs_dir": str(runtime_root / "logs"),
+            "build_log": str(runtime_root / "logs" / "build-umdk-userspace-asan-image.log"),
+            "validation_log": str(
+                runtime_root / "logs" / "validate-umdk-userspace-asan-build.log"
+            ),
+            "reproducers_dir": str(runtime_root / "artifacts" / "reproducers"),
+            "stderr_dir": str(runtime_root / "artifacts" / "stderr"),
+        },
+        "capabilities": {
+            "project_runtime_image_ready": image_ready,
+            "userspace_project_build_validated": validation_passed,
+            "asan_enabled": True,
+            "userspace_runtime_only": True,
+            "umdk_fake_provider_available": True,
+            "control_plane_startup_supported": True,
+            "real_ub_hardware_supported": False,
+            "dma_data_movement_supported": False,
+            "sva_supported": False,
+            "remote_fabric_peer_supported": False,
+        },
+        "unsupported_capabilities": [
+            "real UB/URMA hardware behavior",
+            "UDMA DMA data movement",
+            "UMMU/SVA behavior",
+            "remote UB fabric peer behavior",
+            "hardware CQE/IMM injection",
+            "kernel UMS module execution",
+        ],
+        "phase5_guidance": (
+            "在 BrainAFK 为当前 lease 持有的容器内，使用 /workspace/code 的 finding "
+            "可写项目工作区，重新配置到启用 ASAN 的 /workspace/build/asan，优先使用"
+            "项目已有的用户态目标集与构建入口，而不是盲目执行默认的 ALL 构建，并将"
+            "崩溃产物保存在 /artifacts。该环境默认注入 BrainAFK UMDK fake UB provider，"
+            "它只用于让 UMDK userspace control-plane 代码越过本机缺少 /dev/uburma、"
+            "provider 和基础 device/ucontext 的启动前提。若 PoC 触达真实编译产物中的 "
+            "URPC/DLock/UMS userspace control-plane、loopback TCP listener 或真实 "
+            "message handler，不应仅因 fake provider 存在而打回 blocked；同时必须把 "
+            "/artifacts/brainafk-umdk-fake-ub.log、服务启动日志和 handler 证据纳入产物。"
+            "优先参考 UMDK 源码 test 目录和已有用户态测试/示例来组织 PoC，复用其初始化、"
+            "对象创建、消息处理、异常路径和 ASAN 触发方式；不要仅因为容器内没有真实 "
+            "UB/URMA 硬件设备就放弃。fake provider 本身的 open/ioctl/mmap 行为不能作为"
+            "漏洞证据；任何依赖真实 DMA、SVA、远端 UB fabric、硬件 CQE/IMM 注入或 "
+            "UMS 内核模块执行的 PoC 仍应保持 blocked 或转入硬件实验。"
+        ),
+    }
+
+
+def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
+    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
+        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
+    _check_required_resources()
+    runtime_root = prepare_runtime_root(request)
+    shutil.copyfile(
+        PRESET_ROOT / "runtime" / "Dockerfile",
+        runtime_root / "toolchain" / "Dockerfile",
+    )
+    shutil.copytree(PRESET_ROOT / "runtime" / "fake_ub", runtime_root / "fake_ub")
+    readme = (PRESET_ROOT / "README.md").read_text(encoding="utf-8")
+    (runtime_root / "README.md").write_text(readme, encoding="utf-8")
+
+    customization = runtime_root / "customization"
+    (customization / "configure.command.sh").write_text(
+        _configure_command() + "\n",
+        encoding="utf-8",
+    )
+    (customization / "build.command.sh").write_text(
+        _build_command() + "\n",
+        encoding="utf-8",
+    )
+    (customization / "run.command.sh").write_text("", encoding="utf-8")
+
+    image_tag = (
+        f"brainafk-umdk-userspace-project-{scan_unique_tag_component(request)}:prepared"
+    )
+    (runtime_root / "toolchain" / "default-image-tag").write_text(
+        image_tag + "\n",
+        encoding="utf-8",
+    )
+    _write_scripts(runtime_root, request)
+
+    if self_test:
+        _self_test_materialized_runtime(runtime_root, Path(str(request["source"]["path"])))
+        image_ready, validation_passed, reason = True, True, ""
+    else:
+        image_ready, validation_passed, reason = _run_real_build(
+            request,
+            runtime_root,
+            image_tag,
+        )
+    ready = image_ready and validation_passed
+    status = "ready" if ready else "failed"
+    summary = (
+        "已准备可复用的 UMDK 项目级用户态 Docker 运行环境。"
+        if ready
+        else "准备 UMDK 项目级用户态 Docker 运行环境失败。"
+    )
+    manifest = _manifest(
+        request,
+        runtime_root,
+        image_tag,
+        image_ready,
+        validation_passed,
+        status,
+        reason,
+    )
+    (runtime_root / "environment_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    handle = empty_handle()
+    handle.update(
+        {
+            "docker": {"reference_type": "image", "reference": image_tag},
+            "workspace_dir": WORKSPACE_DIR,
+            "reusable": True,
+            "notes": (
+                "已准备可复用的 UMDK 项目级用户态镜像。使用挂载到 "
+                "/workspace/code 的可写项目工作区，并在容器内重建到 "
+                "/workspace/build/asan；fake UB provider 只支撑 userspace "
+                "control-plane 启动，不代表真实 UB 硬件。"
+            ),
+        }
+    )
+    notes = [
+        "UMDK 项目 userspace preset 由 PocBox prepare builder 构建和验证。",
+        "Phase5 和 repair 使用预制镜像，并挂载可写源码工作区。",
+        "PoC 应优先参考源码 test 目录和已有用户态测试/示例。",
+        "真实 URMA/UB 驱动、硬件和内核模块行为不在该环境覆盖范围内。",
+    ]
+    if reason:
+        notes.append(reason)
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "status": status,
+        "status_reason": reason,
+        "summary": summary,
+        "notes": notes,
+        "source_commit": str(request["source"]["commit"]),
+        "runtime": {
+            "kind": "docker_single",
+            "mode": "hybrid",
+            "readme_md": readme,
+            "profile": "umdk-userspace-project",
+            "labels": ["umdk", "userspace", "project-runtime", "docker", "asan"],
+            "poc_requirements_md": "",
+            "manifest_path": "environment_manifest.json",
+            "handle": handle,
+            "lifecycle": {
+                "isolation": "container_per_poc",
+                "clone_strategy": "none",
+                "max_parallelism": 4,
+                "clone_root_dir": "",
+                "init_policy": "fresh_runtime",
+                "reset_policy": "discard_runtime",
+            },
+            "healthcheck": {},
+            "kernel_qemu_runtime": {},
+            "extensions": {},
+        },
+    }
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_builder_cli(prepare))

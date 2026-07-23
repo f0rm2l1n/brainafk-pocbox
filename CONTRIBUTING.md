@@ -46,16 +46,23 @@ Zhongjing Security Team 授予贡献许可。第三方内容必须在 PR 中说�
 ## 本地检查
 
 ```bash
-python3 scripts/validate_presets.py
-python3 scripts/check_resource_syntax.py
+python3 scripts/check_contribution.py --all
+python3 scripts/check_contribution.py --preset <preset_key>
 python3 -m pytest -q
 sha256sum --check third_party/busybox/SHA256SUMS
 python3 <preset-specific-smoke-test>
 ```
 
+`check_contribution.py` 已包含 manifest、skills、资源语法和 builder self-test；
+`validate_presets.py`、`check_resource_syntax.py` 仅用于单独定位错误。
+
 检查通过并不代表 preset 自动获得发布资格；维护者仍会进行代码、安全、许可证和
-BrainAFK 兼容性审查。当前架构下，维护者还需要确认 `brainafk` 与
-`brainafk-next` 中存在匹配的 builder；仅有资源 PR 不能让一个新 key 可执行。
+BrainAFK 兼容性审查。新执行型 preset 应在本仓库声明并实现
+`pocbox.prepare.v1` builder，不应要求贡献者在 BrainAFK 私有仓库增加按 key 注册
+代码。生产发布仍需要消费端支持该协议、固定 PocBox revision 并通过真实 smoke。
+
+通用 adapter 的调用边界、独立贡献门限和后续真实 smoke TODO 见
+[`docs/adapter-roadmap.md`](docs/adapter-roadmap.md)。
 
 ## Pull Request 描述建议
 

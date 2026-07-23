@@ -2,6 +2,9 @@ preset_key: openjiuwen_studio_docker_compose
 display_name: openJiuwen Studio
 category: 用户态
 exposure: public
+builder:
+  protocol: pocbox.prepare.v1
+  entrypoint: builder/prepare
 variants:
   - variant_key: default
     display_name: Docker Compose

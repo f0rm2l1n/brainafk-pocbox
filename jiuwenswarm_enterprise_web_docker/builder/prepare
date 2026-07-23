@@ -1,0 +1,857 @@
+#!/usr/bin/env python3
+"""Prepare the JiuwenSwarm enterprise web Docker runtime."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from pocbox_builder import (  # noqa: E402
+    PROTOCOL_VERSION,
+    builder_env,
+    docker_build_options,
+    empty_handle,
+    prepare_runtime_root,
+    scan_unique_tag_component,
+    shell_exports,
+)
+from pocbox_builder.cli import run_builder_cli  # noqa: E402
+
+
+PRESET_KEY = "jiuwenswarm_enterprise_web_docker"
+PRESET_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_DOCKERFILE = Path("docker/Dockerfile.web")
+PROJECT_BASE_DOCKERFILE = Path("docker/Dockerfile.claw.base")
+BUILD_TIMEOUT_SECONDS = 7200
+VALIDATION_TIMEOUT_SECONDS = 120
+BASE_APT_PACKAGES = ("git", "nodejs", "npm")
+COPY_IGNORE_NAMES = {
+    ".git",
+    ".jj",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "__pycache__",
+    "node_modules",
+}
+RUNTIME_ASSET = {
+    "image_path": "/app/jiuwenclaw/jiuwenclaw/web_enterprise/dist",
+    "runtime_subpath": "prepared-assets/jiuwenswarm-enterprise-web-dist",
+    "container_path": "/app/jiuwenclaw/jiuwenclaw/web_enterprise/dist",
+    "purpose": "enterprise_web_dist",
+}
+PHASE5_GUIDANCE = (
+    "使用 BrainAFK 为当前 lease 持有的企业版容器；不要另行启动或替换容器。"
+    "容器把 finding 工作区绑定到 /workspace，设置 "
+    "JIUWENCLAW_DATA_DIR=/workspace/jiuwenclaw_data 与 "
+    "JIUWENCLAW_WEB_HOST=0.0.0.0，并把准备好的企业版 dist 只读挂载到 "
+    "/app/jiuwenclaw/jiuwenclaw/web_enterprise/dist。未初始化时先运行 "
+    "jiuwenclaw-init，再运行 jiuwenclaw-start enterprise，通过回环地址上的 "
+    "HTTP/WebSocket 服务交互，并将 reproducer 保存在 /artifacts。"
+)
+POC_REQUIREMENTS_MD = ""
+BUNDLED_RUNTIME_FILES = ("README.md", "preset.yaml", "builder/prepare")
+GENERATED_RUNTIME_FILES = (
+    "README.md",
+    "default-service-ports",
+    "environment_manifest.json",
+    "toolchain/default-base-image-tag",
+    "toolchain/default-image-tag",
+    "scripts/ensure-image.sh",
+    "scripts/run-service.sh",
+    "scripts/stop-service.sh",
+    "scripts/validate-service.sh",
+    "prepared-assets/jiuwenswarm-enterprise-web-dist/index.html",
+)
+
+
+def _assert_files(root: Path, relative_paths: tuple[str, ...], label: str) -> None:
+    missing = [path for path in relative_paths if not (root / path).is_file()]
+    if missing:
+        raise FileNotFoundError(f"{label} is missing required files: {', '.join(missing)}")
+
+
+def _prepare_self_test_source(source_root: Path) -> None:
+    contents = {
+        str(PROJECT_DOCKERFILE): "FROM scratch\n",
+        str(PROJECT_BASE_DOCKERFILE): "FROM scratch\n",
+    }
+    for relative, content in contents.items():
+        path = source_root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+
+def _source_settings(request: dict[str, Any]) -> dict[str, str]:
+    settings = request.get("settings")
+    build_sources = settings.get("build_sources") if isinstance(settings, dict) else {}
+    environment = build_sources.get("environment") if isinstance(build_sources, dict) else {}
+    if not isinstance(environment, dict):
+        environment = {}
+    return {
+        "apt_debian": str(
+            environment.get("BRAINAFK_APT_DEBIAN")
+            or "https://repo.huaweicloud.com/debian"
+        ),
+        "apt_debian_security": str(
+            environment.get("BRAINAFK_APT_DEBIAN_SECURITY")
+            or "https://repo.huaweicloud.com/debian-security"
+        ),
+        "npm_registry": str(
+            environment.get("BRAINAFK_NPM") or "https://registry.npmmirror.com"
+        ),
+    }
+
+
+def _source_commit(source_root: Path, *, self_test: bool, request_commit: str) -> str:
+    if self_test:
+        return request_commit
+    completed = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=source_root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    commit = completed.stdout.strip()
+    if not commit:
+        raise RuntimeError(f"Could not resolve git HEAD for source checkout: {source_root}")
+    return commit
+
+
+def _copy_source(source_root: Path, runtime_root: Path) -> None:
+    target = runtime_root / "code"
+    shutil.copytree(
+        source_root,
+        target,
+        symlinks=True,
+        ignore=shutil.ignore_patterns(*sorted(COPY_IGNORE_NAMES)),
+    )
+
+
+def _validate_assets(code_root: Path) -> None:
+    missing = [
+        str(path)
+        for path in (PROJECT_DOCKERFILE, PROJECT_BASE_DOCKERFILE)
+        if not (code_root / path).is_file()
+    ]
+    if missing:
+        raise FileNotFoundError(
+            "JiuwenSwarm enterprise checkout is missing required Docker assets: "
+            + ", ".join(missing)
+        )
+
+
+def _apt_fallback_snippet(request: dict[str, Any]) -> str:
+    settings = _source_settings(request)
+    packages = " \\\n".join(f"            {package}" for package in BASE_APT_PACKAGES)
+    return f"""RUN set -eux; \\
+    # POCBOX_JIUWENSWARM_DEBIAN_APT_MIRROR_FALLBACK; \\
+    cp /etc/apt/sources.list.d/debian.sources /tmp/debian.sources.default; \\
+    use_mirror() {{ \\
+        debian_mirror="$1"; security_mirror="$2"; \\
+        cp /tmp/debian.sources.default /etc/apt/sources.list.d/debian.sources; \\
+        if [ -n "$debian_mirror" ]; then \\
+            sed -i \\
+                -e "s|http://deb.debian.org/debian-security|${{security_mirror}}|g" \\
+                -e "s|http://security.debian.org/debian-security|${{security_mirror}}|g" \\
+                -e "s|http://deb.debian.org/debian|${{debian_mirror}}|g" \\
+                /etc/apt/sources.list.d/debian.sources; \\
+        fi; \\
+    }}; \\
+    install_deps() {{ apt-get update && apt-get install -y --no-install-recommends \\
+{packages}; }}; \\
+    debian_mirror="{settings['apt_debian']}"; \\
+    security_mirror="{settings['apt_debian_security']}"; \\
+    use_mirror "$debian_mirror" "$security_mirror"; installed=0; \\
+    for attempt in 1 2 3; do \\
+        if install_deps; then installed=1; break; fi; \\
+        rm -rf /var/lib/apt/lists/*; sleep 5; \\
+    done; \\
+    if [ "$installed" != "1" ]; then use_mirror "" ""; install_deps; fi; \\
+    rm -rf /var/lib/apt/lists/* /tmp/debian.sources.default"""
+
+
+def _apply_compatibility_patches(
+    request: dict[str, Any], code_root: Path
+) -> list[dict[str, str]]:
+    patches: list[dict[str, str]] = []
+    base_path = code_root / PROJECT_BASE_DOCKERFILE
+    text = base_path.read_text(encoding="utf-8")
+    marker = "POCBOX_JIUWENSWARM_DEBIAN_APT_MIRROR_FALLBACK"
+    if marker not in text:
+        snippet = _apt_fallback_snippet(request)
+        start = text.find("RUN apt-get update")
+        end_marker = "rm -rf /var/lib/apt/lists/*"
+        end = text.find(end_marker, start) if start >= 0 else -1
+        if start >= 0 and end >= 0:
+            end += len(end_marker)
+            while end < len(text) and text[end] != "\n":
+                end += 1
+            text = text[:start].rstrip() + "\n\n" + snippet + "\n\n" + text[end:].lstrip()
+        else:
+            text = text.rstrip() + "\n\n" + snippet + "\n"
+        base_path.write_text(text.rstrip() + "\n", encoding="utf-8")
+        patches.append(
+            {
+                "patch_id": "debian_apt_mirror_fallback_in_base_image",
+                "target": str(PROJECT_BASE_DOCKERFILE),
+                "summary": (
+                    "Replaced the base apt install step with the configured Debian "
+                    "mirror and the base-image default-source fallback."
+                ),
+            }
+        )
+    web_path = code_root / PROJECT_DOCKERFILE
+    text = web_path.read_text(encoding="utf-8")
+    npm_registry = _source_settings(request)["npm_registry"]
+    marker = "POCBOX_JIUWENSWARM_NPM_REGISTRY_MIRROR"
+    patched = text
+    if marker not in text and npm_registry not in text:
+        patched = text.replace(
+            "RUN npm install",
+            f"RUN npm install --registry={npm_registry} # {marker}",
+        )
+    if patched != text:
+        web_path.write_text(patched, encoding="utf-8")
+        patches.append(
+            {
+                "patch_id": "npm_registry_mirror_in_web_build",
+                "target": str(PROJECT_DOCKERFILE),
+                "summary": "Configured the preset-owned npm registry for the enterprise web build.",
+            }
+        )
+    return patches
+
+
+def _write_scripts(
+    request: dict[str, Any], runtime_root: Path, image_tag: str, base_image_tag: str
+) -> None:
+    scripts = runtime_root / "scripts"
+    exports = shell_exports(request)
+    ensure_image = f"""#!/usr/bin/env bash
+set -euo pipefail
+runtime_root="$(cd "$(dirname "${{BASH_SOURCE[0]}}")/.." && pwd)"
+image_tag="$(tr -d '\\r\\n' < "$runtime_root/toolchain/default-image-tag")"
+base_image_tag="$(tr -d '\\r\\n' < "$runtime_root/toolchain/default-base-image-tag")"
+{exports}
+if ! docker image inspect "$base_image_tag" >/dev/null 2>&1; then
+  docker build "${{brainafk_docker_build_options[@]}}" \
+    "${{brainafk_source_build_args[@]}}" \
+    -f "$runtime_root/code/{PROJECT_BASE_DOCKERFILE}" \
+    -t "$base_image_tag" "$runtime_root/code"
+fi
+if ! docker image inspect "$image_tag" >/dev/null 2>&1; then
+  docker build "${{brainafk_docker_build_options[@]}}" \
+    "${{brainafk_source_build_args[@]}}" \
+    -f "$runtime_root/code/{PROJECT_DOCKERFILE}" \
+    --build-arg "BASE_IMAGE=$base_image_tag" \
+    -t "$image_tag" "$runtime_root/code"
+fi
+printf '%s\\n' "$image_tag"
+"""
+    run_service = f"""#!/usr/bin/env bash
+set -euo pipefail
+runtime_root="$(cd "$(dirname "${{BASH_SOURCE[0]}}")/.." && pwd)"
+runtime_token="$(python3 - "$runtime_root" <<'PY'
+import hashlib, sys
+print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:12])
+PY
+)"
+host_port="${{1:-}}"
+if [ -z "$host_port" ]; then
+  host_port="$(python3 - <<'PY'
+import socket
+with socket.socket() as sock:
+    sock.bind(("127.0.0.1", 0))
+    print(sock.getsockname()[1])
+PY
+)"
+fi
+container_name="${{2:-brainafk-jiuwenswarm-enterprise-phase5-${{runtime_token}}}}"
+workspace_dir="${{3:-$runtime_root}}"
+artifact_dir="${{4:-$runtime_root/artifacts}}"
+image_tag="$("$runtime_root/scripts/ensure-image.sh")"
+mkdir -p "$workspace_dir/jiuwenclaw_data" "$artifact_dir"
+docker rm -f "$container_name" >/dev/null 2>&1 || true
+docker run --rm -d \
+  --name "$container_name" \
+  --label "brainafk.owner=brainafk" \
+  --label "brainafk.scan_id={request['execution'].get('scan_id') or ''}" \
+  --label "brainafk.task_kind=preset_run_service" \
+  --label "brainafk.phase=phase2_deploy" \
+  -p "127.0.0.1:${{host_port}}:5173" \
+  -v "$workspace_dir:/workspace" \
+  -v "$artifact_dir:/artifacts" \
+  -v "$workspace_dir/code:/app/jiuwenclaw" \
+  -v "$runtime_root/{RUNTIME_ASSET['runtime_subpath']}:{RUNTIME_ASSET['container_path']}:ro" \
+  -e "JIUWENCLAW_DATA_DIR=/workspace/jiuwenclaw_data" \
+  -e "JIUWENCLAW_WEB_HOST=0.0.0.0" \
+  -w /app/jiuwenclaw "$image_tag" bash -lc \
+  'set -euo pipefail; if [ ! -f "$JIUWENCLAW_DATA_DIR/config/config.yaml" ]; then printf "yes\\nzh\\n" | jiuwenclaw-init; fi; exec jiuwenclaw-start enterprise'
+printf 'http://127.0.0.1:%s\\n' "$host_port"
+"""
+    stop_service = """#!/usr/bin/env bash
+set -euo pipefail
+runtime_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+runtime_token="$(python3 - "$runtime_root" <<'PY'
+import hashlib, sys
+print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:12])
+PY
+)"
+container_name="${1:-brainafk-jiuwenswarm-enterprise-phase5-${runtime_token}}"
+docker rm -f "$container_name" >/dev/null 2>&1 || true
+"""
+    validate_service = f"""#!/usr/bin/env bash
+set -euo pipefail
+runtime_root="$(cd "$(dirname "${{BASH_SOURCE[0]}}")/.." && pwd)"
+host_port="${{1:-}}"
+container_name="${{2:-brainafk-jiuwenswarm-enterprise-validation-$$}}"
+timeout_seconds="${{BRAINAFK_POCBOX_BUILDER_JIUWENSWARM_VALIDATION_TIMEOUT_SECONDS:-{VALIDATION_TIMEOUT_SECONDS}}}"
+log="$runtime_root/logs/validate-runtime.log"
+cleanup() {{
+  if [ "${{failed:-0}}" -ne 0 ]; then docker logs "$container_name" 2>&1 || true; fi
+  "$runtime_root/scripts/stop-service.sh" "$container_name" >/dev/null 2>&1 || true
+}}
+trap cleanup EXIT
+failed=0
+{{
+  base_url="$("$runtime_root/scripts/run-service.sh" "$host_port" "$container_name" "$runtime_root" "$runtime_root/artifacts" | tail -n 1)"
+  python3 - "$base_url" "$timeout_seconds" <<'PY'
+import base64
+import os
+import socket
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+base_url = sys.argv[1]
+deadline = time.time() + max(1, int(sys.argv[2]))
+last_error = "service unavailable"
+while time.time() < deadline:
+    try:
+        with urllib.request.urlopen(base_url, timeout=5) as response:
+            status = response.getcode()
+            if 200 <= status < 500:
+                print(f"HTTP ready: status={{status}}")
+                break
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404 and 200 <= exc.code < 500:
+            print(f"HTTP ready: status={{exc.code}}")
+            break
+        last_error = repr(exc)
+    except Exception as exc:
+        last_error = repr(exc)
+    time.sleep(1)
+else:
+    raise SystemExit(f"HTTP validation failed: {{last_error}}")
+
+parsed = urllib.parse.urlparse(base_url)
+request = (
+    "GET /ws HTTP/1.1\\r\\n"
+    f"Host: {{parsed.hostname}}:{{parsed.port}}\\r\\n"
+    "Upgrade: websocket\\r\\nConnection: Upgrade\\r\\n"
+    f"Origin: {{base_url}}\\r\\nSec-WebSocket-Key: "
+    + base64.b64encode(os.urandom(16)).decode()
+    + "\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n"
+).encode()
+last_error = "websocket boundary unavailable"
+while time.time() < deadline:
+    try:
+        with socket.create_connection((parsed.hostname, parsed.port), timeout=5) as conn:
+            conn.sendall(request)
+            response = conn.recv(4096).decode("latin1", errors="replace")
+        first = response.splitlines()[0] if response else ""
+        status = int(first.split()[1])
+        if status in {{101, 200, 400, 401, 403, 405, 426}}:
+            print("WS_READY=1")
+            break
+        if status == 502:
+            print("WS_READY=0")
+            break
+        last_error = first
+    except Exception as exc:
+        last_error = repr(exc)
+    time.sleep(1)
+else:
+    raise SystemExit(f"WebSocket validation failed: {{last_error}}")
+PY
+}} >"$log" 2>&1 || {{ failed=1; cat "$log" >&2 || true; exit 1; }}
+"""
+    for name, content in {
+        "ensure-image.sh": ensure_image,
+        "run-service.sh": run_service,
+        "stop-service.sh": stop_service,
+        "validate-service.sh": validate_service,
+    }.items():
+        path = scripts / name
+        path.write_text(content, encoding="utf-8")
+        path.chmod(0o755)
+    (runtime_root / "toolchain" / "default-image-tag").write_text(
+        image_tag + "\n", encoding="utf-8"
+    )
+    (runtime_root / "toolchain" / "default-base-image-tag").write_text(
+        base_image_tag + "\n", encoding="utf-8"
+    )
+
+
+def _run_build(
+    request: dict[str, Any], runtime_root: Path, image_tag: str, base_image_tag: str
+) -> tuple[bool, bool, str]:
+    timeout = int(
+        builder_env("JIUWENSWARM_BUILD_TIMEOUT_SECONDS")
+        or BUILD_TIMEOUT_SECONDS
+    )
+    log_path = runtime_root / "logs" / "build-jiuwenswarm-enterprise-runtime.log"
+    commands = [
+        [
+            "docker",
+            "build",
+            *docker_build_options(request),
+            "-f",
+            str(runtime_root / "code" / PROJECT_BASE_DOCKERFILE),
+            "-t",
+            base_image_tag,
+            str(runtime_root / "code"),
+        ],
+        [
+            "docker",
+            "build",
+            *docker_build_options(request),
+            "-f",
+            str(runtime_root / "code" / PROJECT_DOCKERFILE),
+            "--build-arg",
+            f"BASE_IMAGE={base_image_tag}",
+            "-t",
+            image_tag,
+            str(runtime_root / "code"),
+        ],
+    ]
+    try:
+        with log_path.open("w", encoding="utf-8", errors="replace") as log:
+            for command in commands:
+                log.write("$ " + " ".join(command) + "\n")
+                log.flush()
+                completed = subprocess.run(
+                    command,
+                    text=True,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    timeout=timeout,
+                    check=False,
+                )
+                if completed.returncode:
+                    return (
+                        False,
+                        False,
+                        f"JiuwenSwarm enterprise Docker build failed; see {log_path}",
+                    )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, False, f"JiuwenSwarm enterprise Docker build failed: {exc}"
+    asset_error = _export_asset(runtime_root, image_tag, log_path, timeout)
+    if asset_error:
+        return False, True, asset_error
+    return True, True, ""
+
+
+def _export_asset(
+    runtime_root: Path, image_tag: str, log_path: Path, timeout: int
+) -> str:
+    container_id = ""
+    target = runtime_root / RUNTIME_ASSET["runtime_subpath"]
+    try:
+        created = subprocess.run(
+            ["docker", "create", image_tag],
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+        with log_path.open("a", encoding="utf-8") as log:
+            log.write(created.stdout + created.stderr)
+        if created.returncode or not created.stdout.strip():
+            return f"JiuwenSwarm runtime asset export failed while creating a container; see {log_path}"
+        container_id = created.stdout.strip()
+        target.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as log:
+            copied = subprocess.run(
+                [
+                    "docker",
+                    "cp",
+                    f"{container_id}:{RUNTIME_ASSET['image_path']}/.",
+                    str(target),
+                ],
+                text=True,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=timeout,
+                check=False,
+            )
+        if copied.returncode or not any(target.iterdir()):
+            return f"JiuwenSwarm runtime asset export produced no enterprise dist; see {log_path}"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"JiuwenSwarm runtime asset export failed: {exc}"
+    finally:
+        if container_id:
+            subprocess.run(
+                ["docker", "rm", "-f", container_id],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+    return ""
+
+
+def _validate(runtime_root: Path) -> tuple[bool, bool, bool, str]:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = int(sock.getsockname()[1])
+    timeout = int(
+        builder_env("JIUWENSWARM_VALIDATION_TIMEOUT_SECONDS")
+        or VALIDATION_TIMEOUT_SECONDS
+    )
+    try:
+        completed = subprocess.run(
+            ["bash", str(runtime_root / "scripts" / "validate-service.sh"), str(port)],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=timeout + 30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, False, False, f"JiuwenSwarm startup validation failed: {exc}"
+    log_path = runtime_root / "logs" / "validate-runtime.log"
+    text = (
+        log_path.read_text(encoding="utf-8", errors="replace")
+        if log_path.exists()
+        else ""
+    )
+    text += "\n" + (completed.stdout or "")
+    if completed.returncode:
+        return False, False, False, f"JiuwenSwarm HTTP/WebSocket validation failed; see {log_path}"
+    return True, "HTTP ready" in text, "WS_READY=1" in text, ""
+
+
+def _write_manifest(
+    request: dict[str, Any],
+    runtime_root: Path,
+    source_commit: str,
+    image_tag: str,
+    base_image_tag: str,
+    patches: list[dict[str, str]],
+    ready: bool,
+    image_ready: bool,
+    startup_validated: bool,
+    http_ready: bool,
+    ws_ready: bool,
+    reason: str,
+) -> None:
+    scripts = runtime_root / "scripts"
+    managed_runtime = {
+        "kind": "docker_single",
+        "image_tag": image_tag,
+        "shell": "bash",
+        "carrier_command": "sleep infinity",
+        "target_command": (
+            "set -euo pipefail; "
+            'if [ ! -f "$JIUWENCLAW_DATA_DIR/config/config.yaml" ]; then '
+            'printf "yes\\nzh\\n" | jiuwenclaw-init; fi; '
+            "exec jiuwenclaw-start enterprise"
+        ),
+        "container_workdir": "/app/jiuwenclaw",
+        "workspace_mount_container_path": "/workspace",
+        "extra_mounts": [
+            {
+                "host_source": "workspace",
+                "host_subpath": "code",
+                "container_path": "/app/jiuwenclaw",
+                "purpose": "session_source_checkout",
+                "read_only": False,
+            },
+            {
+                "host_source": "runtime",
+                "host_subpath": RUNTIME_ASSET["runtime_subpath"],
+                "container_path": RUNTIME_ASSET["container_path"],
+                "purpose": RUNTIME_ASSET["purpose"],
+                "read_only": True,
+            },
+        ],
+        "artifact_mount_container_path": "/artifacts",
+        "runtime_data_container_path": "/brainafk-runtime-data",
+        "env": {
+            "JIUWENCLAW_DATA_DIR": "/workspace/jiuwenclaw_data",
+            "JIUWENCLAW_WEB_HOST": "0.0.0.0",
+        },
+        "ports": [
+            {
+                "container_port": 5173,
+                "protocol": "tcp",
+                "description": "JiuwenSwarm 企业版 Web 服务",
+            }
+        ],
+        "run_as_host_user": True,
+        "service_runtime": True,
+        "healthcheck": {
+            "kind": "http",
+            "url_key": "http_base_url",
+            "path": "/",
+        },
+    }
+    manifest = {
+        "schema_version": 1,
+        "environment_id": request["execution"]["environment_id"],
+        "preset_key": PRESET_KEY,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "project_commit": source_commit,
+        "runtime_status": "ready" if ready else "failed",
+        "runtime_status_reason": reason,
+        "build_mode": "docker",
+        "build_success": ready,
+        "image_tag": image_tag,
+        "base_image_tag": base_image_tag,
+        "runtime_paths": {
+            "root": str(runtime_root),
+            "code": str(runtime_root / "code"),
+            "default_image_tag": str(runtime_root / "toolchain/default-image-tag"),
+            "default_base_image_tag": str(
+                runtime_root / "toolchain/default-base-image-tag"
+            ),
+            "project_dockerfile": str(runtime_root / "code" / PROJECT_DOCKERFILE),
+            "project_base_dockerfile": str(
+                runtime_root / "code" / PROJECT_BASE_DOCKERFILE
+            ),
+        },
+        "compatibility_patches": patches,
+        "entrypoints": [
+            {"name": name, "kind": "script", "path": str(scripts / path)}
+            for name, path in (
+                ("ensure_image", "ensure-image.sh"),
+                ("run_service", "run-service.sh"),
+                ("stop_service", "stop-service.sh"),
+                ("validate_service", "validate-service.sh"),
+            )
+        ],
+        "command_paths": {
+            "ensure_image": str(scripts / "ensure-image.sh"),
+            "run_service": str(scripts / "run-service.sh"),
+            "stop_service": str(scripts / "stop-service.sh"),
+            "validate_service": str(scripts / "validate-service.sh"),
+        },
+        "managed_runtime": managed_runtime,
+        "network": {
+            "host_bind_address": "127.0.0.1",
+            "container_ports": ["5173/tcp"],
+            "default_http_base_url": "http://127.0.0.1:<host_port>",
+            "default_websocket_url": "ws://127.0.0.1:<host_port>/ws",
+        },
+        "container_paths": {
+            "app_root": "/app/jiuwenclaw",
+            "workspace_root": "/workspace",
+            "artifacts_root": "/artifacts",
+        },
+        "source_checkout": {
+            "path": str(runtime_root / "code"),
+            "commit": source_commit,
+        },
+        "evidence_paths": {
+            "artifacts_dir": str(runtime_root / "artifacts"),
+            "logs_dir": str(runtime_root / "logs"),
+            "build_log": str(
+                runtime_root / "logs/build-jiuwenswarm-enterprise-runtime.log"
+            ),
+            "validation_log": str(runtime_root / "logs/validate-runtime.log"),
+        },
+        "capabilities": {
+            "toolchain_image_ready": image_ready,
+            "startup_validated": startup_validated,
+            "http_ready": http_ready,
+            "ws_ready": ws_ready,
+            "web_service_ready": http_ready,
+            "websocket_route": "/ws",
+            "default_command": "jiuwenclaw-start enterprise",
+            "startup_sequence_required": True,
+            "service_helper_initializes_workspace": True,
+        },
+        "phase5_guidance": PHASE5_GUIDANCE,
+    }
+    (runtime_root / "environment_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+
+def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
+    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
+        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
+    source_root = Path(str(request["source"]["path"])).expanduser().resolve()
+    if not source_root.is_dir():
+        raise FileNotFoundError(f"JiuwenSwarm source checkout is not a directory: {source_root}")
+    if self_test:
+        _prepare_self_test_source(source_root)
+    _validate_assets(source_root)
+    _assert_files(PRESET_ROOT, BUNDLED_RUNTIME_FILES, "JiuwenSwarm preset bundle")
+    source_commit = _source_commit(
+        source_root,
+        self_test=self_test,
+        request_commit=str(request["source"]["commit"]),
+    )
+    runtime_root = prepare_runtime_root(request)
+    _copy_source(source_root, runtime_root)
+    _validate_assets(runtime_root / "code")
+    readme = (PRESET_ROOT / "README.md").read_text(encoding="utf-8")
+    (runtime_root / "README.md").write_text(readme, encoding="utf-8")
+    patches = [] if self_test else _apply_compatibility_patches(
+        request, runtime_root / "code"
+    )
+    tag_request = {
+        **request,
+        "source": {**request["source"], "commit": source_commit},
+    }
+    tag = scan_unique_tag_component(tag_request)
+    image_tag = f"brainafk-jiuwenswarm-enterprise-{tag}:prepared"
+    base_image_tag = f"brainafk-jiuwenswarm-enterprise-{tag}:base"
+    _write_scripts(request, runtime_root, image_tag, base_image_tag)
+    (runtime_root / "default-service-ports").write_text("5173/tcp\n", encoding="utf-8")
+    if self_test:
+        asset = runtime_root / RUNTIME_ASSET["runtime_subpath"]
+        asset.mkdir(parents=True)
+        (asset / "index.html").write_text("self-test\n", encoding="utf-8")
+        image_ready, startup_validated, http_ready, ws_ready = True, True, True, True
+        ready, reason = True, ""
+    else:
+        built, image_ready, reason = _run_build(
+            request, runtime_root, image_tag, base_image_tag
+        )
+        if built:
+            startup_validated, http_ready, ws_ready, reason = _validate(runtime_root)
+            ready = startup_validated
+        else:
+            ready = startup_validated = http_ready = ws_ready = False
+    _write_manifest(
+        request,
+        runtime_root,
+        source_commit,
+        image_tag,
+        base_image_tag,
+        patches,
+        ready,
+        image_ready,
+        startup_validated,
+        http_ready,
+        ws_ready,
+        reason,
+    )
+    if self_test:
+        _assert_files(
+            runtime_root,
+            GENERATED_RUNTIME_FILES,
+            "generated JiuwenSwarm runtime",
+        )
+        _assert_files(
+            runtime_root / "code",
+            (str(PROJECT_DOCKERFILE), str(PROJECT_BASE_DOCKERFILE)),
+            "generated JiuwenSwarm source checkout",
+        )
+        manifest = json.loads(
+            (runtime_root / "environment_manifest.json").read_text(encoding="utf-8")
+        )
+        managed_runtime = manifest.get("managed_runtime", {})
+        if manifest.get("preset_key") != PRESET_KEY:
+            raise ValueError("JiuwenSwarm self-test manifest has the wrong preset key")
+        if manifest.get("project_commit") != source_commit:
+            raise ValueError("JiuwenSwarm self-test manifest lost the source commit")
+        if not managed_runtime.get("target_command", "").endswith(
+            "exec jiuwenclaw-start enterprise"
+        ):
+            raise ValueError("JiuwenSwarm self-test lost its enterprise start command")
+        extra_mounts = managed_runtime.get("extra_mounts", [])
+        if len(extra_mounts) < 2 or extra_mounts[1].get("host_subpath") != RUNTIME_ASSET[
+            "runtime_subpath"
+        ]:
+            raise ValueError("JiuwenSwarm self-test lost its prepared enterprise dist")
+    handle = empty_handle()
+    handle.update(
+        {
+            "docker": {"reference_type": "image", "reference": image_tag},
+            "workspace_dir": "/app/jiuwenclaw",
+            "code_path": str(runtime_root / "code"),
+            "reusable": True,
+            "ports": [
+                {
+                    "container_port": 5173,
+                    "host_port": None,
+                    "protocol": "tcp",
+                    "description": "JiuwenSwarm 企业版 Web 服务",
+                    "service": "jiuwenswarm-enterprise-web",
+                }
+            ],
+            "notes": "使用预制企业版 dist、隔离数据目录和每个 PoC 独立容器。",
+        }
+    )
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "status": "ready" if ready else "failed",
+        "status_reason": reason,
+        "summary": (
+            "已准备 JiuwenSwarm 企业版 Web Docker 运行环境。"
+            if ready
+            else "准备 JiuwenSwarm 企业版 Web Docker 运行环境失败。"
+        ),
+        "notes": [
+            "复用项目自带 Dockerfile.web / Dockerfile.claw.base 构建链路。",
+            "已导出 enterprise dist，并验证 HTTP 与 /ws 服务边界。",
+        ],
+        "source_commit": source_commit,
+        "runtime": {
+            "kind": "docker_single",
+            "mode": "dynamic",
+            "readme_md": readme,
+            "profile": "jiuwenswarm-enterprise-web",
+            "labels": [
+                "jiuwenswarm",
+                "jiuwenclaw",
+                "enterprise",
+                "python",
+                "web",
+                "docker",
+            ],
+            "poc_requirements_md": POC_REQUIREMENTS_MD,
+            "manifest_path": "environment_manifest.json",
+            "handle": handle,
+            "lifecycle": {
+                "isolation": "container_per_poc",
+                "clone_strategy": "none",
+                "max_parallelism": 4,
+                "clone_root_dir": "",
+                "init_policy": "fresh_runtime",
+                "reset_policy": "discard_runtime",
+            },
+            "healthcheck": {
+                "kind": "http",
+                "url_key": "http_base_url",
+                "path": "/",
+            },
+            "kernel_qemu_runtime": {},
+            "extensions": {
+                "source_checkout": {"path": str(source_root), "commit": source_commit},
+                "image_tag": image_tag,
+            },
+        },
+    }
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_builder_cli(prepare))

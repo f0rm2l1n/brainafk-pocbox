@@ -1,0 +1,617 @@
+#!/usr/bin/env python3
+"""Prepare the Linux RxRPC KASAN QEMU runtime."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from pocbox_builder import (  # noqa: E402
+    PROTOCOL_VERSION,
+    builder_env,
+    empty_handle,
+    prepare_runtime_root,
+    scan_unique_tag_component,
+)
+from pocbox_builder.cli import run_builder_cli  # noqa: E402
+
+
+PRESET_KEY = "linux_rxrpc_kasan_qemu"
+PRESET_ROOT = Path(__file__).resolve().parents[1]
+RESOURCE_ROOT = PRESET_ROOT / "runtime"
+DEFAULT_TIMEOUT_SECONDS = 21600
+EXPECTED_SNAPSHOT_NAME = "linux-7.0-rc3"
+EXPECTED_SOURCE_SHA256 = (
+    "da4699f4243576c86aee08900c2bb8b6dd3ec0821786c2915f471ebfc4067459"
+)
+CONTAINER_RUNTIME_ROOT = "/runtime-base"
+REQUIRED_RESOURCES = (
+    "README.md",
+    "runtime/rootfs/init",
+    "runtime/scripts/build-poc-initramfs.sh",
+    "runtime/scripts/docker-build-runtime.sh",
+    "runtime/scripts/generate-rxgk-lab-assets.py",
+    "runtime/scripts/run-poc.sh",
+    "runtime/scripts/rxgk-load-keys.c",
+    "runtime/scripts/smoke-test.sh",
+    "runtime/toolchain.Dockerfile",
+)
+EXECUTABLE_RESOURCES: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class BuildExecution:
+    success: bool
+    summary: str
+    notes: list[str]
+    validation_passed: bool
+    status_reason: str = ""
+
+
+def _validate_required_resources() -> None:
+    missing = [
+        relative
+        for relative in REQUIRED_RESOURCES
+        if not (PRESET_ROOT / relative).is_file()
+    ]
+    if missing:
+        raise FileNotFoundError(
+            "Linux RxRPC preset is missing required resource(s): " + ", ".join(missing)
+        )
+    non_executable = [
+        relative
+        for relative in EXECUTABLE_RESOURCES
+        if not os.access(PRESET_ROOT / relative, os.X_OK)
+    ]
+    if non_executable:
+        raise PermissionError(
+            "Linux RxRPC preset resource(s) must be executable: "
+            + ", ".join(non_executable)
+        )
+
+
+def _build_environment(request: dict[str, Any]) -> dict[str, str]:
+    settings = request.get("settings")
+    sources = settings.get("build_sources") if isinstance(settings, dict) else {}
+    environment = sources.get("environment") if isinstance(sources, dict) else {}
+    if not isinstance(environment, dict):
+        return {}
+    return {str(key): str(value) for key, value in environment.items() if value}
+
+
+def _looks_like_kernel_root(path: Path) -> bool:
+    return (
+        path.is_dir()
+        and (path / "Makefile").is_file()
+        and (path / "Kconfig").is_file()
+        and (path / "arch" / "x86").is_dir()
+        and (path / "net" / "rxrpc").is_dir()
+    )
+
+
+def _resolve_kernel_root(project_path: Path) -> Path:
+    current = project_path.parent if project_path.is_file() else project_path
+    for candidate in (current, *current.parents):
+        if _looks_like_kernel_root(candidate):
+            return candidate.resolve()
+    raise FileNotFoundError(
+        f"Could not resolve Linux kernel snapshot root from project path: {project_path}"
+    )
+
+
+def _target_subpath(project_path: Path, source_root: Path) -> str:
+    try:
+        text = project_path.relative_to(source_root).as_posix()
+    except ValueError:
+        return "."
+    return text or "."
+
+
+def _kernel_version(source_root: Path) -> str:
+    values: dict[str, str] = {}
+    for raw_line in (source_root / "Makefile").read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        for key in ("VERSION", "PATCHLEVEL", "SUBLEVEL", "EXTRAVERSION"):
+            if line.startswith(f"{key} ="):
+                values[key] = line.split("=", 1)[1].strip()
+    if all(
+        key in values for key in ("VERSION", "PATCHLEVEL", "SUBLEVEL", "EXTRAVERSION")
+    ):
+        return (
+            f"{values['VERSION']}.{values['PATCHLEVEL']}."
+            f"{values['SUBLEVEL']}{values['EXTRAVERSION']}"
+        )
+    return EXPECTED_SNAPSHOT_NAME.removeprefix("linux-")
+
+
+def _run_builder(
+    request: dict[str, Any],
+    *,
+    source_root: Path,
+    target_subpath: str,
+    build_workspace: Path,
+    runtime_root: Path,
+    version: str,
+    builder_image: str,
+    runtime_image: str,
+) -> BuildExecution:
+    script = RESOURCE_ROOT / "scripts" / "docker-build-runtime.sh"
+    if not script.is_file():
+        return BuildExecution(
+            False,
+            "Linux RxRPC Docker builder 脚本缺失。",
+            [],
+            False,
+            f"缺少 builder 脚本：{script}",
+        )
+    workspace = Path(str(request["workspace"]["path"])).resolve()
+    log_path = runtime_root / "logs" / "build-linux-rxrpc-kasan-qemu.log"
+    process_env = {
+        **os.environ,
+        **_build_environment(request),
+        "TEMPLATE_ROOT": str(RESOURCE_ROOT),
+        "PROJECT_REPO_PATH": str(source_root),
+        "BUILD_WORKSPACE": str(build_workspace),
+        "OUTPUT_ROOT": str(runtime_root),
+        "WORKSPACE_ROOT": str(workspace),
+        "TARGET_SUBPATH": target_subpath,
+        "KERNEL_VERSION": version,
+        "SOURCE_SNAPSHOT_SHA256": EXPECTED_SOURCE_SHA256,
+        "BUILDER_IMAGE_TAG": builder_image,
+        "RUNTIME_IMAGE_TAG": runtime_image,
+        "JOBS": builder_env("LINUX_RXRPC_BUILD_JOBS", "2"),
+    }
+    timeout = int(
+        builder_env("LINUX_RXRPC_BUILD_TIMEOUT_SECONDS")
+        or DEFAULT_TIMEOUT_SECONDS
+    )
+    try:
+        with log_path.open("w", encoding="utf-8", errors="replace") as log:
+            completed = subprocess.run(
+                ["bash", str(script)],
+                cwd=workspace,
+                env=process_env,
+                text=True,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=timeout,
+                check=False,
+            )
+    except subprocess.TimeoutExpired as exc:
+        with log_path.open("a", encoding="utf-8", errors="replace") as log:
+            log.write(
+                f"\nLinux RxRPC Docker builder timed out after {exc.timeout} seconds.\n"
+            )
+        return BuildExecution(
+            False,
+            "Linux RxRPC Docker builder 超时。",
+            [f"构建日志：{log_path}"],
+            False,
+            f"Linux RxRPC Docker builder 在 {exc.timeout} 秒后超时",
+        )
+    except OSError as exc:
+        log_path.write_text(str(exc), encoding="utf-8", errors="replace")
+        return BuildExecution(
+            False,
+            "Linux RxRPC Docker builder 在执行前失败。",
+            [f"构建日志：{log_path}"],
+            False,
+            f"Linux RxRPC Docker builder 执行前失败：{exc}",
+        )
+    if completed.returncode:
+        return BuildExecution(
+            False,
+            "Linux RxRPC Docker builder 失败。",
+            [f"构建日志：{log_path}"],
+            False,
+            f"Linux RxRPC Docker builder 以 {completed.returncode} 退出；见 {log_path}",
+        )
+    return BuildExecution(
+        True,
+        "已准备精简的 Linux RxRPC KASAN QEMU 运行时包。",
+        [f"构建日志：{log_path}"],
+        True,
+    )
+
+
+def _kernel_contract(runtime_root: Path) -> dict[str, object]:
+    launchers = [
+        path.relative_to(runtime_root).as_posix()
+        for path in (runtime_root / "start-qemu.sh", runtime_root / "run-qemu.sh")
+        if path.is_file()
+    ]
+    kernels = [
+        path.relative_to(runtime_root).as_posix()
+        for path in (
+            runtime_root / "bzImage",
+            runtime_root / "build" / "arch" / "x86" / "boot" / "bzImage",
+        )
+        if path.is_file()
+    ]
+    rootfs = [
+        path.relative_to(runtime_root).as_posix()
+        for path in (runtime_root / "rootfs.cpio", runtime_root / "rootfs.cpio.gz")
+        if path.is_file()
+    ]
+    modules = [
+        path.relative_to(runtime_root).as_posix()
+        for path in sorted(runtime_root.rglob("*.ko"))[:100]
+    ]
+    vmlinux = [
+        path.relative_to(runtime_root).as_posix()
+        for path in (runtime_root / "vmlinux", runtime_root / "build" / "vmlinux")
+        if path.is_file()
+    ]
+    missing = []
+    if not launchers:
+        missing.append("qemu_launcher")
+    if not kernels:
+        missing.append("kernel_image")
+    if not rootfs:
+        missing.append("rootfs_or_initramfs")
+    detected = bool(launchers or kernels or rootfs or modules)
+    return {
+        "detected": detected,
+        "ready": detected and not missing,
+        "launcher_paths": launchers,
+        "kernel_image_paths": kernels,
+        "rootfs_paths": rootfs,
+        "module_paths": modules,
+        "vmlinux_paths": vmlinux,
+        "missing_required": missing if detected else [],
+    }
+
+
+def _write_synthetic_runtime(runtime_root: Path) -> None:
+    files = (
+        "start-qemu.sh",
+        "build/arch/x86/boot/bzImage",
+        "build/vmlinux",
+        "rootfs.cpio",
+    )
+    for relative in files:
+        path = runtime_root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"pocbox self-test\n")
+    (runtime_root / "start-qemu.sh").chmod(0o755)
+
+
+def _self_test_kernel_contract(runtime_root: Path) -> dict[str, object]:
+    _write_synthetic_runtime(runtime_root)
+    ready = _kernel_contract(runtime_root)
+    if not ready["ready"]:
+        raise ValueError(f"synthetic Linux RxRPC runtime is not ready: {ready}")
+    launcher = runtime_root / "start-qemu.sh"
+    launcher.unlink()
+    missing = _kernel_contract(runtime_root)
+    if "qemu_launcher" not in missing["missing_required"]:
+        raise ValueError(
+            "kernel contract did not reject a synthetic runtime without launcher"
+        )
+    launcher.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    launcher.chmod(0o755)
+    restored = _kernel_contract(runtime_root)
+    if not restored["ready"]:
+        raise ValueError(
+            f"restored synthetic Linux RxRPC runtime is not ready: {restored}"
+        )
+    return restored
+
+
+def _healthcheck_command() -> str:
+    return (
+        "test -x /runtime-base/start-qemu.sh "
+        "&& test -x /runtime-base/scripts/build-poc-initramfs.sh "
+        "&& test -f /runtime-base/build/arch/x86/boot/bzImage "
+        "&& test -f /runtime-base/rootfs.cpio "
+        "&& command -v qemu-system-x86_64 >/dev/null "
+        "&& command -v make >/dev/null"
+    )
+
+
+def _manifest(
+    request: dict[str, Any],
+    *,
+    runtime_root: Path,
+    build_workspace: Path,
+    source_root: Path,
+    project_path: Path,
+    target_subpath: str,
+    version: str,
+    contract: dict[str, object],
+    status: str,
+    status_reason: str,
+    build: BuildExecution,
+    builder_image: str,
+    runtime_image: str,
+) -> dict[str, object]:
+    scripts = runtime_root / "scripts"
+    return {
+        "schema_version": 1,
+        "environment_id": request["execution"]["environment_id"],
+        "preset_key": PRESET_KEY,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "kernel_version": version,
+        "source_snapshot_name": source_root.name,
+        "source_snapshot_sha256": EXPECTED_SOURCE_SHA256,
+        "source_snapshot_root": str(source_root),
+        "project_selected_path": str(project_path),
+        "target_subpath": target_subpath,
+        "runtime_status": status,
+        "runtime_status_reason": status_reason,
+        "build_mode": "docker",
+        "build_workspace": str(build_workspace),
+        "builder_image": builder_image,
+        "runtime_image": runtime_image,
+        "build_success": build.success,
+        "build_status_reason": build.status_reason,
+        "entrypoints": [
+            {
+                "name": "start_qemu",
+                "kind": "script",
+                "path": str(runtime_root / "start-qemu.sh"),
+            },
+            {
+                "name": "build_poc_initramfs",
+                "kind": "script",
+                "path": str(scripts / "build-poc-initramfs.sh"),
+            },
+            {"name": "run_poc", "kind": "script", "path": str(scripts / "run-poc.sh")},
+            {
+                "name": "smoke_test",
+                "kind": "script",
+                "path": str(scripts / "smoke-test.sh"),
+            },
+        ],
+        "command_paths": {
+            "start_qemu": str(runtime_root / "start-qemu.sh"),
+            "build_poc_initramfs": str(scripts / "build-poc-initramfs.sh"),
+            "run_poc": str(scripts / "run-poc.sh"),
+            "smoke_test": str(scripts / "smoke-test.sh"),
+            "rxgk_load_keys_guest": "/opt/brainafk/rxgk-lab/bin/rxgk-load-keys",
+        },
+        "runtime_paths": {
+            "runtime_root": str(runtime_root),
+            "kernel_image": str(
+                runtime_root / "build" / "arch" / "x86" / "boot" / "bzImage"
+            ),
+            "vmlinux": str(runtime_root / "build" / "vmlinux"),
+            "rootfs_cpio": str(runtime_root / "rootfs.cpio"),
+            "kernel_config": str(runtime_root / "artifacts" / "kernel.config"),
+            "rxgk_lab_guest_root": "/opt/brainafk/rxgk-lab",
+        },
+        "managed_runtime": {
+            "kind": "docker_single",
+            "carrier_command": "sleep infinity",
+            "target_command": None,
+            "container_workdir": "/workspace/code",
+            "workspace_mount_container_path": "/workspace",
+            "artifact_mount_container_path": "/artifacts",
+            "runtime_data_container_path": "/brainafk-runtime-data",
+            "extra_mounts": [
+                {
+                    "host_source": "runtime",
+                    "container_path": CONTAINER_RUNTIME_ROOT,
+                    "read_only": True,
+                }
+            ],
+            "optional_devices": [
+                {
+                    "host_path": "/dev/kvm",
+                    "container_path": "/dev/kvm",
+                    "permissions": "rwm",
+                    "optional": True,
+                }
+            ],
+            "run_as_host_user": True,
+            "shell": "bash",
+            "env": {
+                "BRAINAFK_BASE_RUNTIME_ROOT": CONTAINER_RUNTIME_ROOT,
+                "BRAINAFK_BASE_BUILD_POC_INITRAMFS": f"{CONTAINER_RUNTIME_ROOT}/scripts/build-poc-initramfs.sh",
+                "BRAINAFK_BASE_KERNEL_IMAGE": f"{CONTAINER_RUNTIME_ROOT}/build/arch/x86/boot/bzImage",
+                "BRAINAFK_BASE_ROOTFS": f"{CONTAINER_RUNTIME_ROOT}/rootfs.cpio",
+                "BRAINAFK_BASE_VMLINUX": f"{CONTAINER_RUNTIME_ROOT}/build/vmlinux",
+                "BRAINAFK_BASE_KERNEL_CONFIG": f"{CONTAINER_RUNTIME_ROOT}/artifacts/kernel.config",
+            },
+            "healthcheck": {"kind": "command", "command": _healthcheck_command()},
+        },
+        "evidence_paths": {
+            "build_log": str(
+                runtime_root / "logs" / "build-linux-rxrpc-kasan-qemu.log"
+            ),
+            "smoke_log": str(runtime_root / "logs" / "smoke-test.log"),
+        },
+        "container_paths": {
+            "workspace_root": "/workspace",
+            "source_code_root": "/workspace/code",
+            "artifacts_root": "/artifacts",
+            "base_runtime_root": CONTAINER_RUNTIME_ROOT,
+        },
+        "capabilities": {
+            "kernel_qemu_runtime_ready": contract["ready"],
+            "docker_builder_validation_passed": build.validation_passed,
+            "kasan_expected": True,
+            "rxrpc_targeted": True,
+            "qemu_smoke_boot_passed": build.validation_passed,
+            "source_snapshot_external": True,
+            "phase5_can_materialize_source_workspace": True,
+            "guest_loopback_configured": True,
+            "rxgk_lab_assets_available": True,
+            "rxgk_runtime_kdc": False,
+            "guest_userland": "busybox-minimal+rxgk-lab-assets",
+            "append_extra": "selinux=0",
+            "runtime_image_ready": True,
+            "kvm_optional": True,
+            "max_parallelism": 4,
+        },
+        "phase5_guidance": (
+            "Use the container already held by BrainAFK for the current finding lease. Edit and "
+            "rebuild the kernel from `/workspace/code`, treat `/runtime-base` as the read-only "
+            "Linux/QEMU baseline, derive PoC initramfs with "
+            "`/runtime-base/scripts/build-poc-initramfs.sh`, and run QEMU inside the container. "
+            "Prefer socket-driven or network-triggered RxRPC reproducers over guest-only debug "
+            "hooks whenever possible. For RxGK findings, the guest includes loopback setup plus "
+            "deterministic key payloads and `/opt/brainafk/rxgk-lab/bin/rxgk-load-keys`; it does "
+            "not run an in-guest KDC."
+        ),
+    }
+
+
+def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
+    if request["preset"]["builder_key"] not in {PRESET_KEY, "self_test"}:
+        raise ValueError(f"unexpected preset key: {request['preset']['key']}")
+    _validate_required_resources()
+    project_path = Path(str(request["source"]["path"])).resolve()
+    workspace = Path(str(request["workspace"]["path"])).resolve()
+    build_workspace = workspace / "linux_build"
+    if build_workspace.exists():
+        shutil.rmtree(build_workspace)
+    runtime_root = prepare_runtime_root(request)
+    (runtime_root / "build").mkdir(exist_ok=True)
+    build_workspace.mkdir(parents=True)
+    readme = (PRESET_ROOT / "README.md").read_text(encoding="utf-8")
+    (runtime_root / "README.md").write_text(readme, encoding="utf-8")
+
+    if self_test:
+        source_root = project_path
+        target_subpath = "."
+        version = EXPECTED_SNAPSHOT_NAME.removeprefix("linux-")
+    else:
+        source_root = _resolve_kernel_root(project_path)
+        target_subpath = _target_subpath(project_path, source_root)
+        version = _kernel_version(source_root)
+    component = scan_unique_tag_component(request)
+    builder_image = f"brainafk-linux-rxrpc-kasan-builder-{component}:prepared"
+    runtime_image = f"brainafk-linux-rxrpc-kasan-runtime-{component}:prepared"
+    build = (
+        BuildExecution(
+            True,
+            "已准备精简的 Linux RxRPC KASAN QEMU 运行时包。",
+            [],
+            True,
+        )
+        if self_test
+        else _run_builder(
+            request,
+            source_root=source_root,
+            target_subpath=target_subpath,
+            build_workspace=build_workspace,
+            runtime_root=runtime_root,
+            version=version,
+            builder_image=builder_image,
+            runtime_image=runtime_image,
+        )
+    )
+    contract = (
+        _self_test_kernel_contract(runtime_root)
+        if self_test
+        else _kernel_contract(runtime_root)
+    )
+    ready = bool(contract["ready"])
+    status = "ready" if ready else "failed"
+    missing = ", ".join(str(item) for item in contract["missing_required"])
+    status_reason = (
+        ""
+        if ready
+        else (
+            build.status_reason
+            or f"Linux RxRPC Docker builder 未产出完整运行时，缺少：{missing or 'required runtime artifacts'}。"
+        )
+    )
+    manifest = _manifest(
+        request,
+        runtime_root=runtime_root,
+        build_workspace=build_workspace,
+        source_root=source_root,
+        project_path=project_path,
+        target_subpath=target_subpath,
+        version=version,
+        contract=contract,
+        status=status,
+        status_reason=status_reason,
+        build=build,
+        builder_image=builder_image,
+        runtime_image=runtime_image,
+    )
+    (runtime_root / "environment_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    handle = empty_handle()
+    handle.update(
+        {
+            "path": str(runtime_root),
+            "docker": {"reference_type": "image", "reference": runtime_image},
+            "workspace_dir": "/workspace/code",
+            "copyable": False,
+            "reusable": True,
+            "notes": (
+                "Phase5/repair 应使用独立托管容器运行 Linux RxRPC KASAN runtime；"
+                "在 /workspace/code 修改和构建源码，把 /runtime-base 视为只读基线。"
+            ),
+        }
+    )
+    notes = [
+        "Linux RxRPC deploy preset 使用确定性的 Docker builder，不走通用 phase2 deploy agent。",
+        "Phase2 会在独立的 O= 目录中构建内核，导出精简的 kernel/QEMU bundle，并在 "
+        "Docker builder 内完成一次 QEMU smoke boot 验证。",
+        "最终运行时会有意移除完整内核构建树；重新编译时应基于记录的快照根物化可写源码工作区。",
+        *build.notes,
+    ]
+    if status_reason:
+        notes.append(status_reason)
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "status": status,
+        "status_reason": status_reason,
+        "summary": build.summary,
+        "notes": notes,
+        "source_commit": str(request["source"]["commit"]),
+        "runtime": {
+            "kind": "docker_single",
+            "mode": "dynamic",
+            "readme_md": (
+                "这是一个面向 phase5 PoC 的 Linux 7.0-rc3 RxRPC KASAN QEMU "
+                "容器化运行环境。Phase5 与 repair 为每个 finding 使用独立 Docker "
+                "容器，在容器内完成源码修改、内核重编译、initramfs 生成与 QEMU 运行。"
+            ),
+            "poc_requirements_md": (
+                "只要用户态、socket 驱动或网络触发的 RxRPC reproducer 能够诚实触达目标代码路径，就优先使用这些路径。\n\n"
+                "- 不要把 guest-only 调试 hook 或定制的纯内核 harness 本身当成已经验证过的 PoC。\n"
+                "- 只有当更小、更诚实的触发边界无法覆盖该 finding 时，才使用 guest 侧内核重编译和定制 initramfs。\n"
+                "- guest 会配置 loopback，并在 /opt/brainafk/rxgk-lab 提供确定性 RxGK key payload、"
+                "加载 helper 和格式说明；这些材料可减少 RxGK PoC 的 key/XDR 样板工作，但不等同于"
+                "自动完成真实 Kerberos KDC 或完整加密握手。\n"
+                "- 如果你选择了更重的运行时路径，必须说明为什么这是必要的。"
+            ),
+            "profile": "linux-rxrpc-kasan-qemu",
+            "labels": ["linux-kernel", "qemu", "kasan", "rxrpc", "x86_64"],
+            "manifest_path": "environment_manifest.json",
+            "handle": handle,
+            "lifecycle": {
+                "isolation": "container_per_poc",
+                "clone_strategy": "none",
+                "max_parallelism": 4,
+                "clone_root_dir": "",
+                "init_policy": "fresh_runtime",
+                "reset_policy": "discard_runtime",
+            },
+            "healthcheck": {"kind": "command", "command": _healthcheck_command()},
+            "kernel_qemu_runtime": contract,
+            "extensions": {},
+        },
+    }
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_builder_cli(prepare))

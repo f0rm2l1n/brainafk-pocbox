@@ -2,12 +2,15 @@ preset_key: umdk_urma_overlay_qemu
 display_name: UMDK URMA Overlay QEMU
 category: 内核
 exposure: hidden
+builder:
+  protocol: pocbox.prepare.v1
+  entrypoint: builder/prepare
 description: 基于已构建的 openEuler URMA arm64 KASAN QEMU runtime 和匹配 kmod SDK，从当前 UMDK 源码构建 URMA/DLock/URPC/UMS payload 与 ums.ko overlay，并生成供 PoC/repair 使用的 QEMU 运行环境；CAM/ASC 默认记录为不支持能力。
 phase2_guidance: |
   使用确定性的 UMDK URMA overlay builder。用户选择这个 preset 时，当前项目源码
   必须是 UMDK checkout；BrainAFK 会把它作为 UMDK_REPO_PATH。该 preset 不会重建
   完整 OLK/URMA 内核，而是消费已经构建好的基础运行时和 kmod SDK。
-  推荐通过 BrainAFK 服务进程环境提供最小资产包：
+  推荐通过 preset 补充说明里的 KEY=value 提供最小资产包：
 
   - UMDK_URMA_ASSET_ARCHIVE_PATH 指向 umdk-urma-overlay-min-test-assets.tar.zst
 
@@ -16,8 +19,9 @@ phase2_guidance: |
   CAM/ASC/Ascend operator 不是当前 preset 的必需能力；builder 会在 ASC CMake
   环境可用时尝试构建 CAM，否则记录 CAM_STATUS=missing_ascend_build_environment，
   后续 PoC/repair 应把 CAM/ASC 相关路径视为 unsupported。
-  也可以通过 preset 补充说明里的 KEY=value 或 BrainAFK 服务
-  进程环境直接覆盖展开后的产物路径：
+  也可以通过 preset 补充说明里的 KEY=value 覆盖展开后的产物路径；平台管理员
+  如需从 BrainAFK 服务进程注入，环境变量名统一加
+  BRAINAFK_POCBOX_BUILDER_ 前缀：
 
   - URMA_RUNTIME_BUNDLE_PATH 指向已构建的 euler_urma_kasan_qemu runtime
   - URMA_KMOD_SDK_PATH 指向同一 runtime 下匹配的 sdk/olk_urma_kmod_sdk

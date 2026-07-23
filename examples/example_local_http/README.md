@@ -1,6 +1,6 @@
 # Example Local HTTP
 
-这是与 `brainafk`、`brainafk-next` 当前资源目录格式对齐的最小参考 preset，
+这是与 PocBox catalog 和 variant-scoped skills 格式对齐的最小参考 preset，
 不是生产漏洞验证环境。
 
 ## 能做什么
@@ -17,16 +17,16 @@
 
 ## 当前接入状态
 
-两个 BrainAFK 都能解析这个 `preset.yaml`，并把它解析成
-`builder_preset_key=example_local_http`。但两个主仓库目前都没有注册该 builder，
-所以这个示例不会被用于真实扫描。
+`examples/` 不属于生产 catalog，因此 BrainAFK 不会列出或执行这个 preset。
+贡献新环境时，应把它复制到仓库一级，并补充
+`builder/prepare` 和 manifest 的 `pocbox.prepare.v1` builder 声明；production
+贡献门限不允许缺少 builder。
 
-`guided` variant 附带两个环境 skills，`bare` variant 明确不附带 skill。当前
-BrainAFK 会忽略尚未支持的 `skills` 字段；后续消费端接入时只应物化所选 variant
-列出的完整集合。
+`guided` variant 附带两个环境 skills，`bare` variant 明确不附带 skill。消费端
+接入环境 skills 时，只应物化所选 variant 列出的完整集合。
 
-未来 builder 接入后，应从 [`runtime/server.py`](runtime/server.py) 准备扫描专属
-runtime，而不是直接修改 submodule 中的文件。
+生产 builder 应从 [`runtime/server.py`](runtime/server.py) 准备扫描专属 runtime，
+而不是直接修改 submodule 中的文件。
 
 ## 资源自检
 
