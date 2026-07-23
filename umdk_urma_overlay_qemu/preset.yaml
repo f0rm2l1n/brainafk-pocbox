@@ -1,6 +1,7 @@
 preset_key: umdk_urma_overlay_qemu
 display_name: UMDK URMA Overlay QEMU
 category: 内核
+# 暂不开放：真实环境验证完成后再调整 exposure。
 exposure: hidden
 builder:
   protocol: pocbox.prepare.v1

@@ -1,7 +1,8 @@
 preset_key: openjiuwen_studio_docker_compose
 display_name: openJiuwen Studio
 category: 用户态
-exposure: public
+# 暂不开放：真实环境验证完成后再调整 exposure。
+exposure: hidden
 builder:
   protocol: pocbox.prepare.v1
   entrypoint: builder/prepare
