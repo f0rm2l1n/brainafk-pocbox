@@ -1,0 +1,54 @@
+# Preset 合入与发布流程
+
+一个新环境从客户贡献到用户可见，依次经过以下状态：
+
+```text
+PR
+  → accepted
+  → PocBox release
+  → bundled into BrainAFK
+  → deployed
+  → discovered by Zhongjing
+  → enabled
+```
+
+## 1. PocBox
+
+客户 fork 本仓库，提交 manifest、资源、脚本、指南和测试。CI 完成 schema、
+安全基线和 smoke test；维护者完成安全、许可证和兼容性审核后合入。
+
+合入本身不触发生产部署。维护者发布不可变的 PocBox revision，并记录 commit、
+catalog digest 和已验证的 BrainAFK 版本。
+
+## 2. BrainAFK
+
+内部自动化分别为受支持的 BrainAFK 消费端创建 PR，把 submodule 指针更新到已审核
+的 PocBox revision。CI 针对精确 revision 运行 manifest 解析、builder 资源和 runtime
+集成测试，再构建发布产物。产物应记录：
+
+- BrainAFK version
+- PocBox commit
+- catalog digest
+
+客户不需要访问 BrainAFK 主仓库。
+
+当前尚无通用 adapter 时，全新 `builder_preset_key` 还必须在消费端 registry 中存在。
+已有 builder 的资源更新则只需要 submodule 更新。不同 BrainAFK 分支只有在各自 CI
+验证成功后，才能声明支持同一个 PocBox revision。
+
+## 3. Zhongjing
+
+新 BrainAFK runtime 先部署到 staging。仲景从该 runtime 的 catalog API 发现新
+preset，将它显示为“已部署、未启用”。管理员完成 smoke scan 后，可以按租户或团队
+灰度启用，再正式开放。
+
+PocBox 维护“有哪些 preset”，BrainAFK 提供“当前版本能执行哪些 preset”，
+仲景只维护“其中哪些允许用户使用”的策略。
+
+## 4. 回滚和下线
+
+发生故障时，仲景可以先禁用 preset，阻止新扫描使用；如果是 runtime 问题，则回滚
+BrainAFK 产物及其固定的 PocBox revision。
+
+正式下线应先在仲景禁用，再把 PocBox 中的 preset 改为 `hidden` 并写明弃用计划，
+等待存量任务结束后才从后续 release 移除。

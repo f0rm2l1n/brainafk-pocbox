@@ -1,0 +1,63 @@
+# BrainAFK PocBox
+
+PocBox 是 BrainAFK 定制化 POC 环境的独立资源仓库。客户可以只 fork
+本仓库，提交环境定义、运行资源和验证脚本，而不需要访问 BrainAFK 主仓库。
+
+当前目录格式与 `brainafk`、`brainafk-next` 的
+`resources/environment_presets` 保持一致。两个消费端都从一级子目录的
+`preset.yaml` 读取 catalog 信息，并从同目录读取 builder 所需资源。
+
+## 仓库布局
+
+```text
+<preset_key>/
+  preset.yaml
+  README.md
+  runtime/
+    scripts/
+    ...
+docs/
+schemas/
+scripts/
+```
+
+Preset 直接放在仓库一级。未来本仓库作为
+`brainafk/resources/environment_presets` 的 submodule 时，BrainAFK 可以直接扫描
+`<preset_key>/preset.yaml`，不需要复制资源或维护第二份列表。
+
+## 示例
+
+[`example_local_http`](example_local_http/) 是一个不依赖 Docker 和外网的最小
+示例 preset。它包含两个 BrainAFK 都能读取的 manifest、环境说明和一个可独立
+自检的运行资源。
+
+示例设置为 `hidden`，不会出现在普通用户的公开 preset 列表中。
+
+需要注意：当前两个 BrainAFK 都仍通过主仓库中的静态 builder registry 执行
+deterministic preset。本仓库中的新目录可以被 catalog 解析，但在对应 builder
+接入前不能用于真实扫描。后续通用 adapter 应替代这一步，而不是由本仓库预先
+定义一套尚无消费者的执行协议。
+
+## 本地验证
+
+需要 Python 3.12 或更高版本，与两个 BrainAFK 仓库一致。
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python scripts/validate_presets.py
+.venv/bin/python example_local_http/runtime/server.py --self-test
+```
+
+当前环境如果已经安装 PyYAML 和 jsonschema，也可以直接使用 `python3`。
+
+## 开始贡献
+
+先阅读：
+
+- [贡献指南](CONTRIBUTING.md)
+- [Preset 格式](docs/preset-format.md)
+- [合入与发布流程](docs/release-workflow.md)
+
+Preset 合入本仓库不等于立刻上线。它还需要经过 PocBox 发布、BrainAFK
+submodule 指针更新、runtime 构建部署，以及仲景管理员启用。

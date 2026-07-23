@@ -1,0 +1,16 @@
+preset_key: example_local_http
+display_name: Example Local HTTP
+category: 示例
+exposure: hidden
+description: >-
+  一个只依赖 Python 标准库的本地 HTTP 示例，用于验证 PocBox 目录、manifest 和运行资源。
+variants:
+  - variant_key: default
+    display_name: Local HTTP
+    description: 在随机 loopback 端口启动示例 HTTP 服务。
+    default: true
+phase2_guidance: |
+  这是用于验证 PocBox catalog 和资源布局的示例，不面向真实漏洞验证。
+  对应 BrainAFK builder 应把 runtime/server.py 复制到扫描专属 runtime，在 loopback
+  地址启动服务，并用 /health 验证真实响应。当前两个 BrainAFK 都尚未注册这个示例
+  key，因此它只能用于仓库级格式和资源测试。

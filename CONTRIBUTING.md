@@ -1,0 +1,56 @@
+# 贡献指南
+
+## 提交一个新 preset
+
+1. Fork 本仓库并创建功能分支。
+2. 复制 `example_local_http/`，将目录名和 `preset_key` 改为稳定、唯一的名称。
+3. 填写 `preset.yaml`、环境使用指南和 builder 所需资源。
+4. 在本地运行 manifest 校验和适合该资源的最小 smoke test。
+5. 发起 Pull Request，并说明环境能力、限制、资源来源和安全需求。
+
+不要用客户名、工单号或临时版本号作为 `preset_key`。已有 key 的语义不能被覆盖；
+不兼容的运行面应增加 variant 或使用新的 preset key。
+
+## PR 必须包含
+
+- `preset.yaml`，并通过 `schemas/preset.schema.json` 校验。
+- 环境说明，说明环境能做什么、不能做什么和如何收集证据。
+- builder 准备 runtime 所需的 Dockerfile、compose、脚本或其它资源。
+- 至少一个可以在隔离环境中运行的 smoke test 路径。
+- 所有第三方文件、镜像和二进制资产的来源及许可证信息。
+- 所需网络、特权、设备、端口、磁盘和外部服务的明确声明。
+
+## 安全要求
+
+- 不得提交密码、token、私钥、真实业务数据或其它秘密。
+- 不得把 `/home/...` 等开发机绝对路径写进 manifest 或脚本。
+- 默认不得使用特权容器、宿主机设备或任意公网下载。
+- 脚本必须使用 builder 提供的受控目录，不得清理仓库根目录或用户目录。
+- 清理脚本必须幂等，只能释放当前 preset 创建的资源。
+- 缺少必需能力时应返回非零退出码并给出原因，不能伪造成功状态。
+
+外部贡献脚本属于不可信代码。PR CI 只能运行在无秘密、临时、隔离的 runner 上，
+不得直接运行在生产或长期自托管节点上。
+
+## 本地检查
+
+```bash
+python3 scripts/validate_presets.py
+python3 <preset-specific-smoke-test>
+```
+
+检查通过并不代表 preset 自动获得发布资格；维护者仍会进行代码、安全、许可证和
+BrainAFK 兼容性审查。当前架构下，维护者还需要确认 `brainafk` 与
+`brainafk-next` 中存在匹配的 builder；仅有资源 PR 不能让一个新 key 可执行。
+
+## Pull Request 描述建议
+
+请回答以下问题：
+
+- 这个环境解决什么重复搭建问题？
+- 支持哪些源码版本和运行能力？
+- 哪些能力明确不支持？
+- 构建和运行需要多久、多少磁盘和内存？
+- 是否访问网络、启动服务、使用容器、VM、设备或远端机器？
+- healthcheck 能证明什么？
+- 如何停止、清理和回滚？

@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://brainafk.dev/schemas/pocbox/preset.schema.json",
+  "title": "BrainAFK environment preset",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "preset_key",
+    "display_name",
+    "category",
+    "exposure",
+    "description",
+    "phase2_guidance"
+  ],
+  "properties": {
+    "preset_key": {
+      "$ref": "#/$defs/key"
+    },
+    "display_name": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "category": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "exposure": {
+      "enum": [
+        "public",
+        "internal",
+        "hidden"
+      ]
+    },
+    "description": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "phase2_guidance": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "variants": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "variant_key",
+          "display_name",
+          "description"
+        ],
+        "properties": {
+          "variant_key": {
+            "$ref": "#/$defs/key"
+          },
+          "display_name": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "description": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "builder_preset_key": {
+            "$ref": "#/$defs/key"
+          }
+        }
+      }
+    },
+    "external_bundle_path": {
+      "type": "string"
+    },
+    "external_slots_jsonl_path": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{2,63}$"
+    },
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}
+
