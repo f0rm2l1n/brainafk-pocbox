@@ -1,0 +1,16 @@
+preset_key: civetweb_web_docker
+display_name: CivetWeb
+category: 用户态
+exposure: public
+variants:
+  - variant_key: default
+    display_name: ASAN Docker
+    description: 面向 benchmark 测试目标 CivetWeb v1.16 / d7ba35bbb649 的 ASAN 独立 HTTP Docker 运行环境。
+    default: true
+description: 面向 benchmark 测试目标 CivetWeb v1.16 / d7ba35bbb649209c66e582d5a0244ba988a15159 构建一个可复用的 ASAN 独立 HTTP Docker 运行环境，支持挂载源码后重编译、服务重启辅助脚本，以及供 phase5 PoC 使用的 8080 端口。
+phase2_guidance: |
+  使用确定性的 CivetWeb Docker builder。用户只选择这个 preset，不会提供或导入
+  预构建镜像。Phase2 必须为当前选中源码构建一个可复用的工具链镜像，验证目标
+  提交上的 `make TEST_ASAN=1 build` 独立服务路径，通过托管运行时会话暴露容器
+  8080 端口，并导出 runtime manifest 和辅助脚本，以便 phase5 在源码修改后能够
+  以 AddressSanitizer 重建、重启并重新验证 HTTP 服务。

@@ -1,0 +1,31 @@
+preset_key: umdk_urma_overlay_qemu
+display_name: UMDK URMA Overlay QEMU
+category: 内核
+exposure: hidden
+description: 基于已构建的 openEuler URMA arm64 KASAN QEMU runtime 和匹配 kmod SDK，从当前 UMDK 源码构建 URMA/DLock/URPC/UMS payload 与 ums.ko overlay，并生成供 PoC/repair 使用的 QEMU 运行环境；CAM/ASC 默认记录为不支持能力。
+phase2_guidance: |
+  使用确定性的 UMDK URMA overlay builder。用户选择这个 preset 时，当前项目源码
+  必须是 UMDK checkout；BrainAFK 会把它作为 UMDK_REPO_PATH。该 preset 不会重建
+  完整 OLK/URMA 内核，而是消费已经构建好的基础运行时和 kmod SDK。
+  推荐通过 BrainAFK 服务进程环境提供最小资产包：
+
+  - UMDK_URMA_ASSET_ARCHIVE_PATH 指向 umdk-urma-overlay-min-test-assets.tar.zst
+
+  builder 会把资产包解压到 scan workspace，再派生基础 runtime 和 kmod SDK。
+  UMDK ulock/urma/urpc/usock payload 必须从当前 UMDK checkout 构建。
+  CAM/ASC/Ascend operator 不是当前 preset 的必需能力；builder 会在 ASC CMake
+  环境可用时尝试构建 CAM，否则记录 CAM_STATUS=missing_ascend_build_environment，
+  后续 PoC/repair 应把 CAM/ASC 相关路径视为 unsupported。
+  也可以通过 preset 补充说明里的 KEY=value 或 BrainAFK 服务
+  进程环境直接覆盖展开后的产物路径：
+
+  - URMA_RUNTIME_BUNDLE_PATH 指向已构建的 euler_urma_kasan_qemu runtime
+  - URMA_KMOD_SDK_PATH 指向同一 runtime 下匹配的 sdk/olk_urma_kmod_sdk
+  - EXPECTED_ABI_ID 默认应为 olk-6.6-a839ff-urma-kasan-arm64
+
+  Phase2 负责构建 overlay rootfs、UMDK src payload、ums.ko 和可启动的 QEMU
+  runtime，并进行主机侧 bundle healthcheck。如果 ulock/urma/urpc/usock 任一
+  必需组件构建失败，环境应标记为不可用。PoC/repair 会为每个 session 复制独立
+  runtime，最多支持 4 个 QEMU guest 并发运行；不要在共享的 phase2 deploy_runtime
+  中直接写入 PoC 产物。QEMU simulator 只覆盖设备/module/userspace payload 可用性，
+  不代表真实 UDMA 硬件、SVA、DMA datapath、UB fabric 或真实 UMS 透明 TCP 加速。

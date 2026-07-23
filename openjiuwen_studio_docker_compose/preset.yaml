@@ -1,0 +1,16 @@
+preset_key: openjiuwen_studio_docker_compose
+display_name: openJiuwen Studio
+category: 用户态
+exposure: public
+variants:
+  - variant_key: default
+    display_name: Docker Compose
+    description: openJiuwen Studio 的可复用 Docker Compose 运行时骨架。
+    default: true
+description: 准备一个可复用的 openJiuwen Studio Docker Compose 运行时骨架，包含标准化的 start/stop/health helper、动态宿主机端口，以及面向 phase5 服务型 PoC 的 runtime-urls.json 输出。
+phase2_guidance: |
+  使用确定性的 openJiuwen Studio compose materializer。用户只选择这个 preset；
+  phase2 必须导出一个可复用的 compose 运行时根目录，其中包含 compose.yaml、
+  .env.runtime.example、辅助脚本和 environment_manifest.json。该 compose 运行时
+  不能依赖固定的 container_name 或固定宿主机端口，必须暴露 start/stop/health
+  helper 入口，并通过 runtime-urls.json 报告实际服务 URL。

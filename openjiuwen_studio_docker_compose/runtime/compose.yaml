@@ -1,0 +1,49 @@
+services:
+  mysql:
+    image: ${OPENJIUWEN_MYSQL_IMAGE:?set by phase2 materializer}
+    restart: unless-stopped
+    ports:
+      - 127.0.0.1:${MYSQL_HOST_PORT}:3306
+    volumes:
+      - studio-mysql-data:/var/lib/mysql
+
+  backend:
+    image: ${OPENJIUWEN_BACKEND_IMAGE:?set by phase2 materializer}
+    restart: unless-stopped
+    depends_on:
+      - mysql
+      - plugin-server
+      - sandbox-gateway
+    ports:
+      - 127.0.0.1:${BACKEND_HOST_PORT}:8000
+
+  frontend:
+    image: ${OPENJIUWEN_FRONTEND_IMAGE:?set by phase2 materializer}
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - 127.0.0.1:${FRONTEND_HOST_PORT}:3001
+
+  plugin-server:
+    image: ${OPENJIUWEN_PLUGIN_IMAGE:?set by phase2 materializer}
+    restart: unless-stopped
+    ports:
+      - 127.0.0.1:${PLUGIN_HOST_PORT}:8185
+
+  sandbox-gateway:
+    image: ${OPENJIUWEN_SANDBOX_GATEWAY_IMAGE:?set by phase2 materializer}
+    restart: unless-stopped
+    depends_on:
+      - sandbox-server
+    ports:
+      - 127.0.0.1:${SANDBOX_GATEWAY_HOST_PORT}:8188
+
+  sandbox-server:
+    image: ${OPENJIUWEN_SANDBOX_SERVER_IMAGE:?set by phase2 materializer}
+    restart: unless-stopped
+    ports:
+      - 127.0.0.1:${SANDBOX_SERVER_HOST_PORT}:5001
+
+volumes:
+  studio-mysql-data: {}

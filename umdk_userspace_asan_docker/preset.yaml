@@ -1,0 +1,26 @@
+preset_key: umdk_userspace_asan_docker
+display_name: UMDK
+category: 用户态
+exposure: public
+variants:
+  - variant_key: umdk_userspace_asan_docker
+    display_name: 用户态 ASAN
+    description: 用于 benchmark 测试的 UMDK 用户态 ASAN Docker builder，目标版本 URMA_24.12.0_LTS-1545-g8ea80d2c / 8ea80d2c35fd。
+    builder_preset_key: umdk_userspace_asan_docker
+    default: true
+  - variant_key: umdk_urma_overlay_qemu
+    display_name: URMA Overlay QEMU
+    description: 使用 UMDK URMA overlay QEMU builder，覆盖 URMA/DLock/URPC/UMS payload 与 ums.ko overlay。
+    builder_preset_key: umdk_urma_overlay_qemu
+description: 面向 benchmark 测试目标 UMDK URMA_24.12.0_LTS-1545-g8ea80d2c / 8ea80d2c35fd 准备可复用项目级用户态 ASAN Docker 环境，用于验证用户态构建、测试目录复现路径与 repair 重编译。
+phase2_guidance: |
+  使用确定性的 UMDK 项目级 Docker builder。用户只选择这个 preset，不会提供预构建
+  镜像。Phase2 必须围绕当前 UMDK 代码检出，构建并验证一个可复用的项目用户态环境：
+  它需要包含项目现有 CMake 用户态构建链路所需依赖，验证挂载源码工作区下的 ASAN
+  配置与核心目标集重编译，并导出项目级 configure/build/run 辅助命令与镜像校验
+  helper。真实项目源码应在 phase5/repair 阶段通过 /workspace/code 挂载进入，而不是
+  烘焙进镜像。该 preset 当前只覆盖 UMDK 用户态项目边界；缺失的 URMA/UB 驱动、内核
+  模块或硬件行为必须如实保留为运行时限制，而不能假装 phase2 已经验证过。
+  后续 PoC/repair agent 应优先参考 UMDK 源码中的 test 目录和已有用户态测试/示例
+  逻辑，把 finding 缩小到 fake provider 可支撑的 userspace control-plane、handler、
+  parser、state-machine 或 ASAN 崩溃边界；不要仅因为容器内缺少真实硬件设备就直接放弃。

@@ -1,0 +1,22 @@
+preset_key: jiuwenswarm_enterprise_web_docker
+display_name: JiuwenSwarm
+category: 用户态
+exposure: public
+variants:
+  - variant_key: jiuwenswarm_enterprise_web_docker
+    display_name: 企业版 Docker
+    description: 用于 benchmark 测试的 JiuwenSwarm 企业版 Web Docker builder，目标版本 0.1.10.post3-19-gf5e0e4c7 / f5e0e4c7b64c。
+    builder_preset_key: jiuwenswarm_enterprise_web_docker
+    default: true
+  - variant_key: jiuwenclaw_web_docker
+    display_name: JiuwenClaw Docker
+    description: 使用 JiuwenClaw Web Docker builder，适合需要验证基础 JiuwenClaw Web 服务面的场景。
+    builder_preset_key: jiuwenclaw_web_docker
+description: 面向 benchmark 测试目标 JiuwenSwarm f5e0e4c7b64c 构建可复用 Web Docker 运行环境，包含已初始化工作区状态，并暴露 5173 端口供 phase5 PoC 使用。
+phase2_guidance: |
+  使用确定性的 JiuwenSwarm 企业版 Docker builder。用户只选择这个 preset，不会
+  提供或导入预构建镜像。Phase2 必须通过 docker/Dockerfile.web 和
+  docker/Dockerfile.claw.base 构建当前选中源码，暴露容器 5173 端口，设置
+  JIUWENCLAW_WEB_HOST=0.0.0.0 以满足容器绑定，并导出 runtime manifest 和辅助脚本，
+  以便 phase5 为每个 finding 启动全新的企业版 Web 容器。生成的 helper 需要在服务启动前
+  以非交互方式初始化 JIUWENCLAW_DATA_DIR。

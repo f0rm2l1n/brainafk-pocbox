@@ -1,0 +1,14 @@
+preset_key: euler_urma_kasan_qemu
+display_name: openEuler URMA KASAN QEMU
+category: 内核
+exposure: internal
+description: 构建一个精简的 openEuler URMA arm64 KASAN QEMU 基础运行环境，并导出匹配的 kmod SDK，供 URMA 模块验证和 UMDK overlay preset 复用。
+phase2_guidance: |
+  使用确定性的、Docker 驱动的 URMA 基础 runtime builder。用户只选择这个 preset，
+  不会提供种子运行环境。Phase2 必须在独立的 O= 构建目录中基于当前选中 OLK
+  源码编译，导出 URMA 模块、urma_sim.ko、QEMU 启动器、内核镜像、vmlinux、
+  rootfs/initramfs、辅助脚本、environment_manifest.json 以及
+  sdk/olk_urma_kmod_sdk。默认不要在这个基础 preset 中构建 UMDK userspace 或
+  ums.ko overlay；UMDK 仓库验证应使用 umdk_urma_overlay_qemu 复用这里导出的
+  runtime 和 SDK。不要在可复用环境中保留完整内核构建树。QEMU simulator 只证明
+  资源生命周期和模块可加载性，不证明真实 UDMA/UMS 硬件数据面或透明 TCP 加速性能。

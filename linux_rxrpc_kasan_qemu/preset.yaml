@@ -1,0 +1,19 @@
+preset_key: linux_rxrpc_kasan_qemu
+display_name: Linux
+category: 内核
+exposure: public
+variants:
+  - variant_key: default
+    display_name: 7.0-rc3 RxRPC KASAN QEMU
+    description: 面向 benchmark 测试目标 Linux 7.0-rc3 RxRPC / c32f716c 的定向 KASAN QEMU 环境。
+    default: true
+description: 基于 benchmark 测试目标 Linux 7.0-rc3 RxRPC / c32f716c 准备一个精简的定向 KASAN QEMU 运行环境，包含 Docker 驱动的构建流程、loopback 初始化、RxGK key fixture 和冒烟启动验证。
+phase2_guidance: |
+  使用确定性的、Docker 驱动的 Linux RxRPC 部署 builder。用户只选择这个 preset，
+  不会提供种子运行环境。Phase2 必须从当前选中项目路径解析 Linux 快照根目录，
+  复用快照 `.config` 作为基线，在独立的 `O=` 目录中构建 `bzImage` 和 `vmlinux`，
+  打包最小 BusyBox initramfs，配置 guest loopback，加入确定性 RxGK key payload
+  和加载 helper，在 builder 容器内验证 QEMU 冒烟启动，并且只导出
+  精简运行环境包：`start-qemu.sh`、内核镜像、`vmlinux`、rootfs/initramfs、辅助脚本、
+  `kernel.config` 和 `environment_manifest.json`。同时记录固定源码快照版本、SHA-256
+  溯源信息，以及后续 phase5 源码物化要使用的外部快照根目录。

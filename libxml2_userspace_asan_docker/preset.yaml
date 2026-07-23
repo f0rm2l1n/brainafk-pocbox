@@ -1,0 +1,17 @@
+preset_key: libxml2_userspace_asan_docker
+display_name: libxml2
+category: 用户态
+exposure: public
+variants:
+  - variant_key: default
+    display_name: ASAN Docker
+    description: 面向 benchmark 测试目标 libxml2 v2.15.0-114-g962bd10d 的用户态 ASAN Docker 环境。
+    default: true
+description: 面向 benchmark 测试目标 libxml2 v2.15.0-114-g962bd10d / 962bd10d01151d29190567e2d15ccf641be55063 准备可复用用户态 Docker 环境，用于验证挂载源码工作区下的 Autotools ASAN 重编译。
+phase2_guidance: |
+  使用确定性的 libxml2 用户态 ASAN Docker builder。用户只选择这个 preset，
+  不会提供预构建镜像。Phase2 必须构建并验证一个可复用的用户态工具链镜像，
+  包含 libxml2 Git 树 Autotools ASAN 重编译所需依赖，并导出
+  configure/build/run/verify 命令文件和镜像校验 helper。真实项目源码应在
+  phase5/repair 阶段通过 /workspace/code 挂载进入，而不是直接烘焙进镜像。
+  默认确定性路径应聚焦 libxml2 核心 C 库和 xmllint，而不是 Python 绑定或 fuzz 特化目标。

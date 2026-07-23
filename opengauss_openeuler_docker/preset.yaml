@@ -1,0 +1,11 @@
+preset_key: opengauss_openeuler_docker
+display_name: openGauss openEuler Docker 镜像
+category: 用户态
+exposure: internal
+description: 基于当前选中源码构建一个可复用的 openGauss 单节点 openEuler Docker 运行环境，用于数据库类型的 phase5 PoC 工作。
+phase2_guidance: |
+  使用确定性的 openGauss openEuler Docker builder。用户只选择这个 preset，不会提供
+  或导入预构建镜像。Phase2 必须把当前选中源码构建成一个可复用的单节点 openGauss
+  Docker 镜像，暴露容器 5432 端口，首次启动要求提供 OG_PASSWORD，并导出
+  runtime manifest 和辅助脚本，以便 phase5 为每个 finding 启动全新的容器并对真实
+  数据库服务进行验证。

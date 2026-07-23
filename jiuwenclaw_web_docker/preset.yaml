@@ -1,0 +1,10 @@
+preset_key: jiuwenclaw_web_docker
+display_name: JiuwenClaw Web 服务 + Docker
+category: 用户态
+exposure: hidden
+description: 构建一个可复用的 JiuwenClaw Web 服务 Docker 运行环境，包含前端产物、Python 包、已初始化工作区，以及供 phase5 PoC 使用的 5173 端口。
+phase2_guidance: |
+  使用确定性的 JiuwenClaw Docker builder。用户只选择这个 preset，不会提供或导入
+  预构建镜像。Phase2 必须把当前选中源码构建成 Docker 镜像，必要时把服务绑定地址
+  修正为 0.0.0.0，以非交互方式运行 jiuwenclaw-init，暴露容器 5173 端口，并导出
+  runtime manifest 和辅助脚本，以便 phase5 为每个 finding 启动全新的容器。

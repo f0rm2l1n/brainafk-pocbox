@@ -1,0 +1,13 @@
+preset_key: external_jsonl_slot_bundle
+display_name: 外部 JSONL Slot Bundle
+category: 外部环境
+exposure: hidden
+description: 通过本机外部 bundle 载入 JSONL slot pool；每个 PoC/repair session lease 一个互不冲突的远程环境组合。
+external_bundle_path: ""
+external_slots_jsonl_path: ""
+phase2_guidance: |
+  这是一个隐藏 preset 壳。使用前需要把 external_bundle_path 改成外部 bundle 的绝对路径。
+  外部 bundle 只承载环境文档、skills 和 helper scripts；slots.jsonl 应放在 bundle 外的独立路径。
+  需要同时配置 external_slots_jsonl_path，且每个 slot JSON 至少要有唯一非空 slot_id。
+  BrainAFK 只负责 lease 当前 slot，并通过 BRAINAFK_ENV_GUIDE、BRAINAFK_ENV_SLOT_JSON
+  和 BRAINAFK_ARTIFACT_ROOT 提供最小环境交互入口。

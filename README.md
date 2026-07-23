@@ -16,6 +16,10 @@ PocBox 是 BrainAFK 定制化 POC 环境的独立资源仓库。客户可以只 
   runtime/
     scripts/
     ...
+  skills/
+    <skill-id>/
+      SKILL.md
+examples/
 docs/
 schemas/
 scripts/
@@ -24,6 +28,10 @@ scripts/
 Preset 直接放在仓库一级。未来本仓库作为
 `brainafk/resources/environment_presets` 的 submodule 时，BrainAFK 可以直接扫描
 `<preset_key>/preset.yaml`，不需要复制资源或维护第二份列表。
+
+当前生产 catalog 是仓库一级的 12 个 preset 目录；`examples/` 不属于生产
+catalog。目录清单由 manifest 扫描产生，不在 README 或 BrainAFK 另维护一份静态
+展示列表。BrainAFK 目前仍保留 builder registry，用于决定哪些 preset 能实际构建。
 
 ## 示例
 
@@ -46,6 +54,9 @@ deterministic preset。本仓库中的新目录可以被 catalog 解析，但在
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python scripts/validate_presets.py
+.venv/bin/python scripts/check_resource_syntax.py
+.venv/bin/python -m pytest -q
+sha256sum --check third_party/busybox/SHA256SUMS
 .venv/bin/python examples/example_local_http/runtime/server.py --self-test
 ```
 
@@ -59,6 +70,7 @@ python3 -m venv .venv
 - [Preset 格式](docs/preset-format.md)
 - [环境 Skills](docs/environment-skills.md)
 - [合入与发布流程](docs/release-workflow.md)
+- [迁移基线](docs/migration-baseline.md)
 
 Preset 合入本仓库不等于立刻上线。它还需要经过 PocBox 发布、BrainAFK
 submodule 指针更新、runtime 构建部署，以及仲景管理员启用。

@@ -32,7 +32,10 @@ jobs:
       - name: Test validator
         run: python -m pytest -q
 
-      - name: Verify third-party source archives
+      - name: Check resource syntax
+        run: python scripts/check_resource_syntax.py
+
+      - name: Verify third-party artifacts
         run: sha256sum --check third_party/busybox/SHA256SUMS
 
       - name: Self-test example resource
