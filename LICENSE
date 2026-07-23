@@ -1,0 +1,61 @@
+BrainAFK PocBox Customer Collaboration License, Version 1.0
+
+Copyright (c) 2026 Zhongjing Security Team. All rights reserved.
+
+1. Scope
+
+This license applies to the original contents of this repository for which the
+Zhongjing Security Team owns or controls the copyright ("PocBox Materials").
+Third-party components remain governed by their respective licenses as
+identified in THIRD_PARTY_NOTICES.md and their source files.
+
+2. Authorized customer use
+
+Subject to an applicable written agreement or other written authorization from
+the Zhongjing Security Team, an authorized customer or collaborator may:
+
+  a. access and make private copies or private forks of the PocBox Materials;
+  b. modify the PocBox Materials and submit changes to the project maintainers;
+  c. internally test and use the PocBox Materials with an authorized BrainAFK
+     deployment; and
+  d. share the PocBox Materials with its personnel and contractors who are
+     bound by confidentiality obligations and need access for those purposes.
+
+These rights last only for the scope and duration of the applicable
+authorization, except for rights separately granted in writing.
+
+3. Restrictions
+
+Except where a third-party license expressly permits otherwise, you may not:
+
+  a. publish or make the PocBox Materials publicly available;
+  b. distribute them to an unauthorized third party;
+  c. sublicense, sell, or offer them as a standalone product or service; or
+  d. use them outside the purposes and authorization described above.
+
+No trademark rights, patent rights, or rights to the BrainAFK source repository
+are granted by this license.
+
+4. Contributions
+
+You retain copyright in an original contribution you submit. By submitting a
+contribution to this project, you grant the Zhongjing Security Team and its
+successors a perpetual, worldwide, irrevocable, non-exclusive, royalty-free,
+transferable, and sublicensable license to use, reproduce, modify, prepare
+derivative works of, distribute, publicly perform, publicly display,
+commercialize, and otherwise exploit that contribution in any form and under
+any license. You represent that you have the authority to grant this license
+and that you have identified applicable third-party materials.
+
+5. No warranty
+
+THE POCBOX MATERIALS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. TO THE MAXIMUM EXTENT
+PERMITTED BY LAW, THE COPYRIGHT HOLDERS ARE NOT LIABLE FOR ANY CLAIM, DAMAGES,
+OR OTHER LIABILITY ARISING FROM THE POCBOX MATERIALS OR THEIR USE.
+
+6. Reservation of rights
+
+All rights not expressly granted are reserved. A breach of Sections 2 or 3
+automatically terminates the rights granted under this license.

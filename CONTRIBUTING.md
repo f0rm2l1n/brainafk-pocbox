@@ -37,6 +37,12 @@
 外部贡献脚本属于不可信代码。PR CI 只能运行在无秘密、临时、隔离的 runner 上，
 不得直接运行在生产或长期自托管节点上。
 
+## 贡献许可
+
+提交贡献即表示贡献者有权提交相关内容，并按根目录 `LICENSE` 第 4 节向
+Zhongjing Security Team 授予贡献许可。第三方内容必须在 PR 中说明来源和许可，
+并在需要时更新 `THIRD_PARTY_NOTICES.md`、`LICENSES/` 及对应源码归档。
+
 ## 本地检查
 
 ```bash

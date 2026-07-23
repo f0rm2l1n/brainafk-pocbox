@@ -32,5 +32,8 @@ jobs:
       - name: Test validator
         run: python -m pytest -q
 
+      - name: Verify third-party source archives
+        run: sha256sum --check third_party/busybox/SHA256SUMS
+
       - name: Self-test example resource
         run: python examples/example_local_http/runtime/server.py --self-test

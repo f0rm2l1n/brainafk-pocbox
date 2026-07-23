@@ -62,3 +62,10 @@ python3 -m venv .venv
 
 Preset 合入本仓库不等于立刻上线。它还需要经过 PocBox 发布、BrainAFK
 submodule 指针更新、runtime 构建部署，以及仲景管理员启用。
+
+## 许可
+
+本仓库的第一方内容采用
+[BrainAFK PocBox Customer Collaboration License](LICENSE)，面向获得书面授权的
+客户进行私有 fork、适配和贡献，不允许公开再分发。第三方组件继续适用各自许可，
+详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
