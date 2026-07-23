@@ -4,6 +4,9 @@ Copyright (c) 2026 Zhongjing Security Team.
 This repository contains first-party PocBox Materials distributed under the
 BrainAFK PocBox Customer Collaboration License in LICENSE.
 
+SPDX license reference:
+LicenseRef-Zhongjing-PocBox-Customer-Collaboration-1.0
+
 It also contains third-party components under separate licenses. Those licenses
 apply to the corresponding components and are not replaced or restricted by
 the repository-level license. See THIRD_PARTY_NOTICES.md and LICENSES/.

@@ -30,7 +30,9 @@ description: 仅在使用 my_project_docker 的 PoC 或 repair 回归验证任�
 
 `name` 必须等于目录名。Skill ID 使用 preset 前缀：把 `preset_key` 中的下划线转换
 为连字符后作为前缀，例如 `my_project_docker` 的 skill 应命名为
-`my-project-docker-reproduce`。所有生产和示例 skill ID 在 PocBox 内全局唯一。
+`my-project-docker-reproduce`。名称只能包含小写字母、数字和单个连字符，不能以
+连字符开头或结尾，也不能包含连续连字符，最长 64 个字符。所有生产和示例 skill
+ID 在 PocBox 内全局唯一。
 
 ## Variant 绑定
 
@@ -71,6 +73,8 @@ knowledge。消费端应把选中目录作为 session-local provider skill overl
 ## 编写要求
 
 - `description` 要同时说明适用的 preset/variant、PoC/repair 阶段和具体触发条件。
+- Frontmatter 只使用标准字段：`name`、`description`、`license`、
+  `allowed-tools` 和 `metadata`；description 不超过 1024 个字符且不含尖括号。
 - 优先引用 `$BRAINAFK_ENV_GUIDE` 和 `$BRAINAFK_ARTIFACT_ROOT`，不要复制整份环境说明。
 - 脚本和引用文件必须留在本 skill 目录内，不得依赖贡献者机器的绝对路径。
 - 不得包含凭据、真实客户数据或绕过 BrainAFK 环境 lease/cleanup 的指令。

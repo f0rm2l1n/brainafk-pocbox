@@ -47,6 +47,9 @@ Zhongjing Security Team 授予贡献许可。第三方内容必须在 PR 中说�
 
 ```bash
 python3 scripts/validate_presets.py
+python3 scripts/check_resource_syntax.py
+python3 -m pytest -q
+sha256sum --check third_party/busybox/SHA256SUMS
 python3 <preset-specific-smoke-test>
 ```
 

@@ -29,7 +29,7 @@ Preset 直接放在仓库一级。未来本仓库作为
 `brainafk/resources/environment_presets` 的 submodule 时，BrainAFK 可以直接扫描
 `<preset_key>/preset.yaml`，不需要复制资源或维护第二份列表。
 
-当前生产 catalog 是仓库一级的 12 个 preset 目录；`examples/` 不属于生产
+当前生产 catalog 是仓库一级包含 `preset.yaml` 的目录；`examples/` 不属于生产
 catalog。目录清单由 manifest 扫描产生，不在 README 或 BrainAFK 另维护一份静态
 展示列表。BrainAFK 目前仍保留 builder registry，用于决定哪些 preset 能实际构建。
 
@@ -39,7 +39,8 @@ catalog。目录清单由 manifest 扫描产生，不在 README 或 BrainAFK 另
 示例 preset。它包含两个 BrainAFK 都能读取的 manifest、环境说明和一个可独立
 自检的运行资源，并展示由 variant 选择多个 PoC/repair 环境 skills。
 
-示例设置为 `hidden`，不会出现在普通用户的公开 preset 列表中。
+示例位于 `examples/`，不会被生产 catalog 扫描；它同时设置为 `hidden`，复制到
+仓库一级进行开发时也不会意外进入普通用户的公开 preset 列表。
 
 需要注意：当前两个 BrainAFK 都仍通过主仓库中的静态 builder registry 执行
 deterministic preset。本仓库中的新目录可以被 catalog 解析，但在对应 builder

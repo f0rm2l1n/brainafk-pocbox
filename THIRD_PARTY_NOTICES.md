@@ -11,25 +11,27 @@ The `euler_urma_kasan_qemu` preset contains a Debian BusyBox binary at:
 euler_urma_kasan_qemu/runtime/rootfs/bin/busybox
 ```
 
-It identifies itself as BusyBox 1.35.0, Debian package revision
-`1:1.35.0-4+b7`. BusyBox is licensed under GNU GPL version 2. A copy of the
-license is stored at [`LICENSES/GPL-2.0-only.txt`](LICENSES/GPL-2.0-only.txt).
+It is the arm64 binary from Debian package `busybox-static`
+`1:1.35.0-4+deb12u1+b1`. BusyBox is licensed under GNU GPL version 2. A copy
+of the license is stored at
+[`LICENSES/GPL-2.0-only.txt`](LICENSES/GPL-2.0-only.txt).
 
 The corresponding Debian source package is vendored in
 [`third_party/busybox/`](third_party/busybox/):
 
 - `busybox_1.35.0.orig.tar.bz2`
-- `busybox_1.35.0-4.debian.tar.xz`
-- `busybox_1.35.0-4.dsc`
+- `busybox_1.35.0-4+deb12u1.debian.tar.xz`
+- `busybox_1.35.0-4+deb12u1.dsc`
 
 Upstream project: <https://busybox.net/>
 
 Debian source page:
-<https://sources.debian.org/src/busybox/1%3A1.35.0-4/>
+<https://sources.debian.org/src/busybox/1%3A1.35.0-4%2Bdeb12u1/>
 
-The Debian binary revision contains a rebuild suffix while its corresponding
-source version remains `1:1.35.0-4`. The original source archive and Debian
-packaging above provide the complete source used by that package family.
+The binary revision contains a rebuild suffix while its corresponding source
+version is `1:1.35.0-4+deb12u1`. The original source archive and Debian
+packaging above provide the complete corresponding source and build
+configuration for that package family.
 
 ## SPDX-marked source files
 

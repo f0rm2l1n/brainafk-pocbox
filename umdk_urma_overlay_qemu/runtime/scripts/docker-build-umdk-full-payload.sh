@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Zhongjing Security Team
-# SPDX-License-Identifier: LicenseRef-Zhongjing-BrainAFK-Proprietary
+# SPDX-License-Identifier: LicenseRef-Zhongjing-PocBox-Customer-Collaboration-1.0
 set -euo pipefail
 
 : "${UMDK_REPO_PATH:?}"

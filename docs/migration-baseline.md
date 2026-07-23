@@ -34,3 +34,7 @@ builder 都能找到资源；但 `umdk_userspace_asan_docker` 的
 `umdk_urma_overlay_qemu` variant，以及 overlay preset 自身，仍会解析到 next
 尚未注册的 overlay builder。这个缺口必须在后续消费端接入中补齐，PocBox 不通过
 删除 variant 或混入 next 的旧资源来隐藏它。
+
+`0541cc7` 保留了上述逐字节迁移快照。此后的 PocBox 提交可以独立更新第三方安全
+修订、许可标识或 preset 内容；这类变更必须在提交中说明，不能再宣称与来源 commit
+逐字节一致。

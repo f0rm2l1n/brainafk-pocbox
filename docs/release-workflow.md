@@ -14,8 +14,9 @@ PR
 
 ## 1. PocBox
 
-客户 fork 本仓库，提交 manifest、资源、脚本、指南和测试。CI 完成 schema、
-安全基线和 smoke test；维护者完成安全、许可证和兼容性审核后合入。
+客户 fork 本仓库，提交 manifest、资源、脚本、指南和测试。PocBox CI 完成 schema、
+静态资源语法、校验器回归、固定示例自测和第三方哈希检查；维护者在无秘密的隔离
+环境中运行新 preset 自己的 smoke test，并完成安全、许可证和兼容性审核后合入。
 Variant 引用的环境 skills 与 preset 一起审核和发布，不单独形成可漂移的 skill
 版本。
 

@@ -10,20 +10,28 @@ from pathlib import Path
 
 import yaml
 
-from validate_presets import REPOSITORY_ROOT, find_manifests
+if __package__:
+    from .validate_presets import REPOSITORY_ROOT, find_manifests
+else:
+    from validate_presets import REPOSITORY_ROOT, find_manifests
 
 
-SHELL_SHEBANGS = ("#!/bin/sh", "#!/bin/bash", "#!/usr/bin/env bash")
+BASH_SHEBANGS = ("#!/bin/bash", "#!/usr/bin/bash", "#!/usr/bin/env bash")
+POSIX_SHELL_SHEBANGS = ("#!/bin/sh", "#!/usr/bin/sh", "#!/usr/bin/env sh")
 
 
-def is_shell_script(path: Path) -> bool:
-    if path.suffix == ".sh":
-        return True
+def shell_interpreter(path: Path) -> str | None:
     try:
         first_line = path.open(encoding="utf-8").readline().strip()
     except (OSError, UnicodeError):
-        return False
-    return first_line in SHELL_SHEBANGS
+        return None
+    if first_line in POSIX_SHELL_SHEBANGS:
+        return "sh"
+    if first_line in BASH_SHEBANGS:
+        return "bash"
+    if path.suffix == ".sh":
+        return "bash"
+    return None
 
 
 def check_resource_syntax(repository_root: Path) -> list[str]:
@@ -35,9 +43,10 @@ def check_resource_syntax(repository_root: Path) -> list[str]:
             if not path.is_file() or path.is_symlink():
                 continue
             try:
-                if is_shell_script(path):
+                interpreter = shell_interpreter(path)
+                if interpreter is not None:
                     result = subprocess.run(
-                        ["bash", "-n", str(path)],
+                        [interpreter, "-n", str(path)],
                         capture_output=True,
                         check=False,
                         text=True,

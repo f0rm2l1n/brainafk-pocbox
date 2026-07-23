@@ -14,6 +14,14 @@ import yaml
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = REPOSITORY_ROOT / "schemas" / "preset.schema.json"
+ALLOWED_SKILL_FRONTMATTER = {
+    "name",
+    "description",
+    "license",
+    "allowed-tools",
+    "metadata",
+}
+MAX_SKILL_DESCRIPTION_LENGTH = 1024
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
@@ -85,6 +93,12 @@ def validate_skill(
 
     name = frontmatter.get("name")
     description = frontmatter.get("description")
+    unexpected_fields = set(frontmatter) - ALLOWED_SKILL_FRONTMATTER
+    if unexpected_fields:
+        errors.append(
+            f"{skill_file}: unsupported frontmatter field(s): "
+            f"{', '.join(sorted(unexpected_fields))}"
+        )
     if name != skill_id:
         errors.append(
             f"{skill_file}: frontmatter name must match directory name ({skill_id!r})"
@@ -92,6 +106,15 @@ def validate_skill(
     if not isinstance(description, str) or not description.strip():
         errors.append(
             f"{skill_file}: frontmatter description must be a non-empty string"
+        )
+    elif len(description.strip()) > MAX_SKILL_DESCRIPTION_LENGTH:
+        errors.append(
+            f"{skill_file}: frontmatter description must not exceed "
+            f"{MAX_SKILL_DESCRIPTION_LENGTH} characters"
+        )
+    elif "<" in description or ">" in description:
+        errors.append(
+            f"{skill_file}: frontmatter description must not contain angle brackets"
         )
     return errors
 

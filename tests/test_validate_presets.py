@@ -3,6 +3,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import pytest
 import yaml
 
 from scripts.validate_presets import SCHEMA_PATH, validate_repository
@@ -147,6 +148,72 @@ def test_rejects_wrong_skill_prefix(tmp_path: Path) -> None:
     write_skill(preset_root, "another-target-reproduce")
 
     assert any("must use prefix" in error for error in errors_for(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "skill_id",
+    [
+        "sample-target--reproduce",
+        "sample-target-reproduce-",
+    ],
+)
+def test_rejects_nonstandard_skill_name(tmp_path: Path, skill_id: str) -> None:
+    preset_root = write_preset(
+        tmp_path,
+        "sample_target",
+        skill_references=[f"skills/{skill_id}"],
+    )
+    write_skill(preset_root, skill_id)
+
+    assert any("does not match" in error for error in errors_for(tmp_path))
+
+
+def test_rejects_unsupported_skill_frontmatter(tmp_path: Path) -> None:
+    preset_root = write_preset(
+        tmp_path,
+        "sample_target",
+        skill_references=["skills/sample-target-reproduce"],
+    )
+    skill_root = write_skill(preset_root, "sample-target-reproduce")
+    skill_file = skill_root / "SKILL.md"
+    skill_file.write_text(
+        skill_file.read_text(encoding="utf-8").replace(
+            "description: Use this skill for the test.\n",
+            "description: Use this skill for the test.\nunknown-field: value\n",
+        ),
+        encoding="utf-8",
+    )
+
+    assert any(
+        "unsupported frontmatter field(s): unknown-field" in error
+        for error in errors_for(tmp_path)
+    )
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        ("x" * 1025, "must not exceed 1024 characters"),
+        ("Use for <sample>.", "must not contain angle brackets"),
+    ],
+)
+def test_rejects_invalid_skill_description(
+    tmp_path: Path,
+    description: str,
+    expected: str,
+) -> None:
+    preset_root = write_preset(
+        tmp_path,
+        "sample_target",
+        skill_references=["skills/sample-target-reproduce"],
+    )
+    write_skill(
+        preset_root,
+        "sample-target-reproduce",
+        description=description,
+    )
+
+    assert any(expected in error for error in errors_for(tmp_path))
 
 
 def test_rejects_unreferenced_skill_directory(tmp_path: Path) -> None:
