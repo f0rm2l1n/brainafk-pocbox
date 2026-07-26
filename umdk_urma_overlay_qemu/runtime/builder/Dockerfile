@@ -63,3 +63,6 @@ RUN set -eux; \
     fi; \
     install_deps; \
     rm -rf /var/lib/apt/lists/* /tmp/ubuntu.sources.default
+
+RUN useradd --create-home --home-dir /home/builder --shell /bin/bash builder
+USER builder

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import subprocess
@@ -23,6 +22,7 @@ from pocbox_builder import (  # noqa: E402
     detect_kernel_qemu_runtime,
     empty_handle,
     prepare_runtime_root,
+    validate_owned_tree,
     write_runtime_manifest,
 )
 from pocbox_builder.cli import run_builder_cli  # noqa: E402
@@ -84,32 +84,7 @@ def _validate_required_resources() -> None:
 def _remove_tree(path: Path) -> None:
     if not path.exists():
         return
-    try:
-        shutil.rmtree(path)
-    except PermissionError as exc:
-        completed = subprocess.run(
-            [
-                "docker",
-                "run",
-                "--rm",
-                "-v",
-                f"{path.parent}:/cleanup",
-                BUILDER_IMAGE_TAG,
-                "bash",
-                "-lc",
-                'rm -rf -- "$1"',
-                "bash",
-                f"/cleanup/{path.name}",
-            ],
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            check=False,
-        )
-        if completed.returncode != 0 or path.exists():
-            raise PermissionError(
-                f"failed to remove Docker-owned build tree {path}: {completed.stdout}"
-            ) from exc
+    shutil.rmtree(path)
 
 
 def _copy_scripts(runtime_root: Path) -> None:
@@ -366,7 +341,6 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
     workspace = Path(str(request["workspace"]["path"])).resolve()
     runtime_root = Path(str(request["workspace"]["runtime_output_path"])).resolve()
     build_workspace = workspace / "urma_build"
-    _remove_tree(runtime_root)
     _remove_tree(build_workspace)
     runtime_root = prepare_runtime_root(request)
     for child in ("build", "modules"):
@@ -385,6 +359,8 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             request, runtime_root=runtime_root, build_workspace=build_workspace
         )
     )
+    if not self_test:
+        validate_owned_tree(runtime_root, build_workspace)
     contract = (
         _self_test_kernel_contract(runtime_root)
         if self_test

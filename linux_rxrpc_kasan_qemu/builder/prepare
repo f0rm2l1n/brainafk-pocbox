@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import subprocess
@@ -25,6 +24,7 @@ from pocbox_builder import (  # noqa: E402
     prepare_runtime_root,
     write_runtime_manifest,
     scan_unique_tag_component,
+    validate_owned_tree,
 )
 from pocbox_builder.cli import run_builder_cli  # noqa: E402
 
@@ -460,6 +460,8 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
             runtime_image=runtime_image,
         )
     )
+    if not self_test:
+        validate_owned_tree(runtime_root, build_workspace)
     contract = (
         _self_test_kernel_contract(runtime_root)
         if self_test

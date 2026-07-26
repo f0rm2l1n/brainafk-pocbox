@@ -45,6 +45,9 @@ RUN set -eux; \
     && rm -rf /var/lib/apt/lists/*
 
 COPY fake_ub/ /opt/brainafk/umdk-fake-ub/
+RUN useradd --create-home --home-dir /home/builder --shell /bin/bash builder \
+    && chown -R builder:builder /opt/brainafk
+USER builder
 RUN cc -O2 -fPIC -shared -Wall -Wextra \
         -o /opt/brainafk/umdk-fake-ub/libbrainafk_umdk_fake_ub.so \
         /opt/brainafk/umdk-fake-ub/brainafk_umdk_fake_ub.c -ldl \

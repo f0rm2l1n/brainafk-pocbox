@@ -14,9 +14,11 @@ import jsonschema
 import yaml
 
 if __package__:
+    from .check_container_privileges import check_container_privileges
     from .check_resource_syntax import check_resource_syntax
     from .validate_presets import REPOSITORY_ROOT, validate_repository
 else:
+    from check_container_privileges import check_container_privileges
     from check_resource_syntax import check_resource_syntax
     from validate_presets import REPOSITORY_ROOT, validate_repository
 
@@ -98,6 +100,7 @@ def main() -> int:
     errors, production, examples = validate_repository(REPOSITORY_ROOT)
     errors.extend(check_production_builders(production))
     errors.extend(check_resource_syntax(REPOSITORY_ROOT))
+    errors.extend(check_container_privileges(REPOSITORY_ROOT))
     known_presets = {path.parent.name for path in production}
     requested_presets = set(args.preset)
     unknown_presets = requested_presets - known_presets

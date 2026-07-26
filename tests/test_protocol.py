@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from pocbox_builder import observe_source_commit, prepare_runtime_root
+from pocbox_builder import observe_source_commit, prepare_runtime_root, validate_owned_tree
 
 
 def _request(source: Path, workspace: Path, commit: str) -> dict[str, object]:
@@ -91,3 +91,19 @@ def test_prepare_runtime_root_rejects_stale_adapter_output(tmp_path: Path) -> No
         prepare_runtime_root(_request(source, workspace, ""))
 
     assert (runtime_root / "stale").read_text(encoding="utf-8") == "old\n"
+
+
+def test_validate_owned_tree_accepts_caller_owned_output(tmp_path: Path) -> None:
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "artifact").write_text("ok\n", encoding="utf-8")
+
+    validate_owned_tree(output)
+
+
+def test_validate_owned_tree_rejects_foreign_owner(tmp_path: Path) -> None:
+    output = tmp_path / "output"
+    output.mkdir()
+
+    with pytest.raises(PermissionError, match="does not own"):
+        validate_owned_tree(output, expected_uid=output.stat().st_uid + 1)

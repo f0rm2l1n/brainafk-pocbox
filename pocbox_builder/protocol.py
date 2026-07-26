@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import stat
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -79,6 +80,55 @@ def prepare_runtime_root(request: dict[str, Any]) -> Path:
     for child in ("reproducers", "stderr", "logs"):
         (runtime_root / "artifacts" / child).mkdir(parents=True, exist_ok=True)
     return runtime_root
+
+
+def validate_owned_tree(
+    *roots: Path,
+    expected_uid: int | None = None,
+    expected_gid: int | None = None,
+) -> None:
+    """Require builder-owned trees to remain owned and manageable by the caller."""
+
+    uid = os.geteuid() if expected_uid is None else expected_uid
+    gid = os.getegid() if expected_gid is None else expected_gid
+    violations: list[str] = []
+    for root in roots:
+        if not root.exists():
+            continue
+        paths = [root]
+        walk_errors: list[OSError] = []
+        for directory, child_directories, child_files in os.walk(
+            root,
+            followlinks=False,
+            onerror=walk_errors.append,
+        ):
+            paths.extend(
+                Path(directory) / child
+                for child in (*child_directories, *child_files)
+            )
+        for error in walk_errors:
+            violations.append(f"{root}: cannot inspect ownership: {error}")
+        for path in paths:
+            try:
+                metadata = path.lstat()
+            except OSError as exc:
+                violations.append(f"{path}: cannot inspect ownership: {exc}")
+                continue
+            if metadata.st_uid != uid or metadata.st_gid != gid:
+                violations.append(
+                    f"{path}: owner={metadata.st_uid}:{metadata.st_gid}, expected={uid}:{gid}"
+                )
+            if stat.S_ISDIR(metadata.st_mode) and not metadata.st_mode & stat.S_IWUSR:
+                violations.append(f"{path}: owner write bit is required")
+            if len(violations) >= 20:
+                break
+        if len(violations) >= 20:
+            break
+    if violations:
+        raise PermissionError(
+            "PocBox builder produced a tree that the caller does not own:\n"
+            + "\n".join(violations)
+        )
 
 
 def observe_source_commit(request: dict[str, Any], *, self_test: bool) -> str:

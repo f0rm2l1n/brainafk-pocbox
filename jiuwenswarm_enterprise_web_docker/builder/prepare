@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import socket
 import subprocess
@@ -270,6 +269,9 @@ image_tag="$("$runtime_root/scripts/ensure-image.sh")"
 mkdir -p "$workspace_dir/jiuwenclaw_data" "$artifact_dir"
 docker rm -f "$container_name" >/dev/null 2>&1 || true
 docker run --rm -d \
+  --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp \
+  -e XDG_CACHE_HOME=/tmp/.cache \
   --name "$container_name" \
   --label "brainafk.owner=brainafk" \
   --label "brainafk.scan_id={request['execution'].get('scan_id') or ''}" \

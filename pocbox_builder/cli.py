@@ -12,6 +12,7 @@ from .protocol import (
     PROTOCOL_VERSION,
     load_request,
     observe_source_commit,
+    validate_owned_tree,
     write_result,
 )
 
@@ -82,6 +83,8 @@ def run_builder_cli(prepare: Prepare, *, expected_builder_key: str) -> int:
         )
     observed_source_commit = observe_source_commit(request, self_test=False)
     result = prepare(request, False)
+    workspace = request["workspace"]
+    validate_owned_tree(Path(str(workspace["runtime_output_path"])))
     result["builder_observed_source_commit"] = observed_source_commit
     write_result(args.result, result)
     return 0

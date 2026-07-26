@@ -12,6 +12,7 @@ from .protocol import (
     prepare_runtime_root,
     scan_unique_tag_component,
     shell_exports,
+    validate_owned_tree,
     write_runtime_manifest,
     write_result,
 )
@@ -28,6 +29,7 @@ __all__ = [
     "prepare_runtime_root",
     "scan_unique_tag_component",
     "shell_exports",
+    "validate_owned_tree",
     "write_runtime_manifest",
     "write_result",
 ]
