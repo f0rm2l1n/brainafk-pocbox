@@ -36,5 +36,7 @@ RUN set -eux; \
         procps \
     && rm -rf /var/lib/apt/lists/*
 
+RUN useradd --create-home --home-dir /home/builder --shell /bin/bash builder
+USER builder
 WORKDIR /workspace/code
 CMD ["sleep", "infinity"]

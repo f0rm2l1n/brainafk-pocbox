@@ -52,5 +52,7 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/*
 
 ENV ASAN_SYMBOLIZER_PATH=/usr/bin/llvm-symbolizer
+RUN useradd --create-home --home-dir /home/builder --shell /bin/bash builder
+USER builder
 WORKDIR /workspace/code
 CMD ["sleep", "infinity"]

@@ -55,10 +55,15 @@ RUN set -eux; \
       zlib-devel && \
     dnf clean all
 
-WORKDIR /workspace/code
-COPY code /workspace/code
+RUN useradd --create-home --home-dir /home/builder --shell /bin/bash builder && \
+    mkdir -p /opt/binarylibs /workspace/code && \
+    chown -R builder:builder /opt/binarylibs /workspace
 
-RUN mkdir -p /opt/binarylibs && \
+USER builder
+WORKDIR /workspace/code
+COPY --chown=builder:builder code /workspace/code
+
+RUN \
     curl -fL --retry 5 --retry-delay 5 "${OPENGAUSS_BINARYLIBS_URL}" -o /tmp/binarylibs.tar.gz && \
     tar -xzf /tmp/binarylibs.tar.gz -C /opt/binarylibs --strip-components=1 && \
     rm -f /tmp/binarylibs.tar.gz
@@ -68,6 +73,8 @@ RUN bash build/script/build_opengauss.sh --cmake -3rd /opt/binarylibs
 FROM openeuler/openeuler:24.03-lts
 
 ARG BRAINAFK_DNF_BASEURL
+ARG BRAINAFK_HOST_UID=1000
+ARG BRAINAFK_HOST_GID=1000
 ENV LANG=en_US.utf8 \
     LC_ALL=en_US.utf8 \
     GAUSSHOME=/opt/opengauss \
@@ -76,7 +83,6 @@ ENV LANG=en_US.utf8 \
     OG_LOG_DIR=/var/log/opengauss \
     OG_PORT=5432 \
     OG_NODENAME=sgnode \
-    OG_RUN_USER=builder \
     OG_START_TIMEOUT=60
 
 RUN set -eux; \
@@ -109,7 +115,9 @@ RUN set -eux; \
       which && \
     dnf clean all
 
-RUN useradd --create-home --home-dir /home/builder --shell /bin/bash builder && \
+RUN groupadd --gid "${BRAINAFK_HOST_GID}" builder && \
+    useradd --uid "${BRAINAFK_HOST_UID}" --gid builder \
+      --create-home --home-dir /home/builder --shell /bin/bash builder && \
     mkdir -p /opt/opengauss /opt/binarylibs /var/lib/opengauss /var/log/opengauss /workspace /artifacts && \
     chown -R builder:builder /var/lib/opengauss /var/log/opengauss /workspace /artifacts
 
@@ -119,6 +127,7 @@ COPY toolchain/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 RUN chmod 755 /usr/local/bin/entrypoint.sh
 
+USER builder
 EXPOSE 5432
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["server"]

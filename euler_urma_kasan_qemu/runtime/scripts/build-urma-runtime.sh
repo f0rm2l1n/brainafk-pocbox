@@ -51,6 +51,8 @@ fi
 
 docker_args=(
   --rm
+  -e "HOME=/tmp"
+  -e "XDG_CACHE_HOME=/tmp/.cache"
   -e "TEMPLATE_ROOT=/template"
   -e "PROJECT_REPO_PATH=/src"
   -e "UMDK_REPO_PATH=${UMDK_REPO_PATH:+/umdk-src}"
@@ -108,6 +110,6 @@ docker build \
   -t "$BUILDER_IMAGE_TAG" \
   -f "$TEMPLATE_ROOT/builder/Dockerfile" \
   "$TEMPLATE_ROOT"
-docker run "${docker_args[@]}" \
+docker run --user "$(id -u):$(id -g)" "${docker_args[@]}" \
   "$BUILDER_IMAGE_TAG" \
   bash /template/scripts/docker-build-urma-runtime.sh

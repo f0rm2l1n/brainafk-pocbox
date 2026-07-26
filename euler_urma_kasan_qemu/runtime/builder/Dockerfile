@@ -104,3 +104,6 @@ RUN set -eux; \
     && rm -rf /var/lib/apt/lists/*
 
 RUN ln -sf /usr/lib/x86_64-linux-gnu/libc.so /usr/lib/libc.so
+
+RUN useradd --create-home --home-dir /home/builder --shell /bin/bash builder
+USER builder

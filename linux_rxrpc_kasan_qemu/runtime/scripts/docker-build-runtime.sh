@@ -28,6 +28,8 @@ project_repo_path="$(cd "$PROJECT_REPO_PATH" && pwd)"
 build_workspace="$(mkdir -p "$BUILD_WORKSPACE" && cd "$BUILD_WORKSPACE" && pwd)"
 output_root="$(mkdir -p "$OUTPUT_ROOT" && cd "$OUTPUT_ROOT" && pwd)"
 jobs="${JOBS:-2}"
+host_uid="$(id -u)"
+host_gid="$(id -g)"
 brainafk_source_build_args=()
 for key in \
   BRAINAFK_APT_UBUNTU \
@@ -53,6 +55,9 @@ docker build \
 docker tag "$BUILDER_IMAGE_TAG" "$RUNTIME_IMAGE_TAG"
 
 docker run --rm \
+  --user "$host_uid:$host_gid" \
+  -e HOME=/tmp \
+  -e XDG_CACHE_HOME=/tmp/.cache \
   -v "$project_repo_path:/src:ro" \
   -v "$build_workspace:/work" \
   -v "$output_root:/out" \
@@ -169,7 +174,9 @@ mkdir -p \
   "$rootfs_staging/usr/bin" \
   "$rootfs_staging/usr/sbin"
 cp /bin/busybox "$rootfs_staging/bin/busybox"
-chroot "$rootfs_staging" /bin/busybox --install -s /bin
+for applet in $(/bin/busybox --list); do
+  ln -sf /bin/busybox "$rootfs_staging/bin/$applet"
+done
 install -m 0755 "$template/rootfs/init" "$rootfs_staging/init"
 mkdir -p "$rootfs_staging/opt/brainafk/rxgk-lab"
 python3 "$template/scripts/generate-rxgk-lab-assets.py" \

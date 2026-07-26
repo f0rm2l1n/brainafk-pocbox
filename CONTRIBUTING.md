@@ -28,6 +28,11 @@
 - 不得提交密码、token、私钥、真实业务数据或其它秘密。
 - 不得把 `/home/...` 等开发机绝对路径写进 manifest 或脚本。
 - 默认不得使用特权容器、宿主机设备或任意公网下载。
+- 容器镜像构建时，只有安装系统依赖和创建运行用户等系统准备步骤可以使用 root；
+  编译、校验、PoC 和服务进程必须使用非 root 用户。
+- `docker run` 必须通过 `--user` 显式传入宿主调用者的 UID/GID，或使用由本仓库
+  控制且最终 `USER` 明确为非 root 的镜像。所有写入 bind mount 的产物必须归宿主
+  调用者所有，不能依赖事后 `chown` 或 sudo 修复。
 - 脚本必须使用 builder 提供的受控目录，不得清理仓库根目录或用户目录。
 - Builder 不得对 `source.path` 执行 checkout、switch、reset、fetch 或其它改变
   revision 的操作；源码版本由 BrainAFK 准备，发现 HEAD 不一致时应直接失败。
@@ -55,7 +60,7 @@ sha256sum --check third_party/busybox/SHA256SUMS
 python3 <preset-specific-smoke-test>
 ```
 
-`check_contribution.py` 已包含 manifest、skills、资源语法和 builder self-test；
+`check_contribution.py` 已包含 manifest、skills、资源语法、容器权限和 builder self-test；
 `validate_presets.py`、`check_resource_syntax.py` 仅用于单独定位错误。
 
 检查通过并不代表 preset 自动获得发布资格；维护者仍会进行代码、安全、许可证和

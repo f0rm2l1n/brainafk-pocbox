@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import subprocess
@@ -65,7 +64,6 @@ def _check_required_resources() -> None:
 
 def _healthcheck_command() -> str:
     return (
-        'runuser -u "${OG_RUN_USER:-builder}" -- env '
         'PATH="${GAUSSHOME:-/opt/opengauss}/bin:${PATH}" '
         '/opt/opengauss/bin/gs_ctl status '
         '-D "${OG_DATA_DIR:-/var/lib/opengauss/single_node}" >/dev/null'
@@ -104,6 +102,8 @@ if ! docker image inspect "$image_tag" >/dev/null 2>&1; then
   docker build "${{brainafk_docker_build_options[@]}}" \
     "${{brainafk_source_build_args[@]}}" \
     --build-arg "OPENGAUSS_BINARYLIBS_URL=$binarylibs_url" \
+    --build-arg "BRAINAFK_HOST_UID=$(id -u)" \
+    --build-arg "BRAINAFK_HOST_GID=$(id -g)" \
     -f "$runtime_root/toolchain/Dockerfile" -t "$image_tag" "$runtime_root"
 fi
 printf '%s\\n' "$image_tag"
@@ -135,6 +135,7 @@ password="${{5:-OpenGauss_123}}"
 image_tag="$("$runtime_root/scripts/ensure-image.sh")"
 docker rm -f "$container_name" >/dev/null 2>&1 || true
 docker run --rm -d \
+  --user "$(id -u):$(id -g)" \
   --name "$container_name" \
 {labels} \
   -e "OG_PASSWORD=$password" \
@@ -188,6 +189,10 @@ def _run_real_build(
         *docker_build_options(request),
         "--build-arg",
         f"OPENGAUSS_BINARYLIBS_URL={binarylibs_url}",
+        "--build-arg",
+        f"BRAINAFK_HOST_UID={os.geteuid()}",
+        "--build-arg",
+        f"BRAINAFK_HOST_GID={os.getegid()}",
         "-f",
         str(runtime_root / "toolchain" / "Dockerfile"),
         "-t",

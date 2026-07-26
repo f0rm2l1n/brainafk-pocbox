@@ -118,6 +118,13 @@ BrainAFK 同时保证 `workspace.runtime_output_path` 在调用时不存在。Bu
 并完整拥有该目录；公共 helper 遇到已有路径会拒绝执行，不会替 adapter 清理旧产物。
 因此 retry 的旧产物清理由调用方负责，builder 失败时可以保留部分文件用于诊断。
 
+Builder 的权限边界同样属于协议契约：系统依赖只能在镜像构建的准备层以 root
+安装；编译、验证、PoC 和运行服务必须使用非 root 用户。向
+`workspace.path`、`runtime_output_path` 或其它宿主 bind mount 写入的文件和目录，
+必须保持为调用 builder 的宿主 UID/GID 所有，以保证失败后的 retry、resume 和清理
+不需要 sudo 或事后 `chown`。通用 CLI 会在 ready result 提交前校验 runtime
+ownership；复杂 builder 还应校验其独立 build workspace。
+
 `ready` result 必须提供完整 runtime descriptor，并在 runtime 根目录写出
 `environment_manifest.json`。其 `protocol_version` 和 result 中的
 `runtime.manifest_protocol` 都固定为 `pocbox.runtime-manifest.v1`。环境使用约束的
