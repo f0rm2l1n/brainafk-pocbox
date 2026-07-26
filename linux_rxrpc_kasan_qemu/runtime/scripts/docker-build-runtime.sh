@@ -175,6 +175,7 @@ mkdir -p \
   "$rootfs_staging/usr/sbin"
 cp /bin/busybox "$rootfs_staging/bin/busybox"
 for applet in $(/bin/busybox --list); do
+  [[ "$applet" == "busybox" ]] && continue
   ln -sf /bin/busybox "$rootfs_staging/bin/$applet"
 done
 install -m 0755 "$template/rootfs/init" "$rootfs_staging/init"

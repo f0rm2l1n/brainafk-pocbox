@@ -467,7 +467,7 @@ def prepare(request: dict[str, Any], self_test: bool) -> dict[str, Any]:
         if self_test
         else _kernel_contract(runtime_root)
     )
-    ready = bool(contract["ready"])
+    ready = build.success and bool(contract["ready"])
     status = "ready" if ready else "failed"
     missing = ", ".join(str(item) for item in contract["missing_required"])
     status_reason = (
