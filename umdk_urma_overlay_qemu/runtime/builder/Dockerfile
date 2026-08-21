@@ -40,13 +40,13 @@ RUN set -eux; \
             zlib1g-dev; \
     }; \
     mirror="${BRAINAFK_APT_UBUNTU_PORTS:-${BRAINAFK_APT_UBUNTU:-}}"; \
+    use_mirror "$mirror"; \
     if [ -n "$mirror" ]; then \
         apt-get update; \
         apt-get install -y --no-install-recommends ca-certificates; \
         update-ca-certificates || true; \
         rm -rf /var/lib/apt/lists/*; \
     fi; \
-    use_mirror "$mirror"; \
     installed=0; \
     for attempt in 1 2 3; do \
         if install_deps; then \

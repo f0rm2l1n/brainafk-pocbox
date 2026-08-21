@@ -7,13 +7,13 @@ ENV LANG=en_US.utf8 \
 
 RUN set -eux; \
     if [ -n "${BRAINAFK_DNF_BASEURL:-}" ] && [ -d /etc/yum.repos.d ]; then \
-      dnf install -y ca-certificates || true; \
-      update-ca-trust || true; \
       sed -ri \
         -e 's|^metalink=|#metalink=|g' \
         -e 's|^mirrorlist=|#mirrorlist=|g' \
         -e "s|^#?baseurl=.*|baseurl=${BRAINAFK_DNF_BASEURL:-}|g" \
         /etc/yum.repos.d/*.repo || true; \
+      dnf install -y ca-certificates || true; \
+      update-ca-trust || true; \
     fi; \
     dnf install -y \
       bison \
@@ -81,13 +81,13 @@ ENV LANG=en_US.utf8 \
 
 RUN set -eux; \
     if [ -n "${BRAINAFK_DNF_BASEURL:-}" ] && [ -d /etc/yum.repos.d ]; then \
-      dnf install -y ca-certificates || true; \
-      update-ca-trust || true; \
       sed -ri \
         -e 's|^metalink=|#metalink=|g' \
         -e 's|^mirrorlist=|#mirrorlist=|g' \
         -e "s|^#?baseurl=.*|baseurl=${BRAINAFK_DNF_BASEURL:-}|g" \
         /etc/yum.repos.d/*.repo || true; \
+      dnf install -y ca-certificates || true; \
+      update-ca-trust || true; \
     fi; \
     dnf install -y \
       coreutils \

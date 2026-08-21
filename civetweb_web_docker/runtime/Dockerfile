@@ -6,12 +6,6 @@ ARG BRAINAFK_APT_UBUNTU_PORTS
 RUN set -eux; \
     ubuntu_mirror="${BRAINAFK_APT_UBUNTU:-}"; \
     ubuntu_ports_mirror="${BRAINAFK_APT_UBUNTU_PORTS:-}"; \
-    if [ -n "$ubuntu_mirror" ] || [ -n "$ubuntu_ports_mirror" ]; then \
-        apt-get update; \
-        apt-get install -y --no-install-recommends ca-certificates; \
-        update-ca-certificates || true; \
-        rm -rf /var/lib/apt/lists/*; \
-    fi; \
     if [ -n "$ubuntu_mirror" ]; then \
         sed -i \
             -e "s|http://archive.ubuntu.com/ubuntu|${ubuntu_mirror}|g" \
@@ -22,6 +16,12 @@ RUN set -eux; \
         sed -i \
             -e "s|http://ports.ubuntu.com/ubuntu-ports|${ubuntu_ports_mirror}|g" \
             /etc/apt/sources.list.d/ubuntu.sources; \
+    fi; \
+    if [ -n "$ubuntu_mirror" ] || [ -n "$ubuntu_ports_mirror" ]; then \
+        apt-get update; \
+        apt-get install -y --no-install-recommends ca-certificates; \
+        update-ca-certificates || true; \
+        rm -rf /var/lib/apt/lists/*; \
     fi; \
     apt-get update \
     && apt-get install -y --no-install-recommends \

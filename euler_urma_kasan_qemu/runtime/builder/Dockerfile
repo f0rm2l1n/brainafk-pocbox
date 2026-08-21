@@ -77,14 +77,14 @@ RUN set -eux; \
     }; \
     archive_mirror="${BRAINAFK_APT_UBUNTU:-}"; \
     ports_mirror="${BRAINAFK_APT_UBUNTU_PORTS:-}"; \
+    dpkg --add-architecture arm64; \
+    use_mirror "$archive_mirror" "$ports_mirror"; \
     if [ -n "$archive_mirror" ] || [ -n "$ports_mirror" ]; then \
         apt-get update; \
         apt-get install -y --no-install-recommends ca-certificates; \
         update-ca-certificates || true; \
         rm -rf /var/lib/apt/lists/*; \
     fi; \
-    dpkg --add-architecture arm64; \
-    use_mirror "$archive_mirror" "$ports_mirror"; \
     installed=0; \
     for attempt in 1 2 3; do \
         if install_deps; then \
