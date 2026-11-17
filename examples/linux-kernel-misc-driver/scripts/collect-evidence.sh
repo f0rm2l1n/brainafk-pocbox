@@ -11,7 +11,9 @@ artifact_root="${2:-${POCENV_ARTIFACT_ROOT:-$(jq -r .artifact_local_dir "$select
 case "$artifact_root" in /*) ;; *) artifact_root="$repo_root/$artifact_root" ;; esac
 serial_log="$(jq -r .logs.serial_log "$selected")"
 mkdir -p "$artifact_root"
-"$repo_root/environment_bundle/scripts/ssh-copy-from.sh" "$serial_log" "$artifact_root/qemu-serial.log"
+source "$repo_root/environment_bundle/lib/ssh-common.sh"
+env_load_ssh_slot "$selected"
+ssh_copy_from "$serial_log" "$artifact_root/qemu-serial.log"
 grep -q 'module inserted' "$artifact_root/qemu-serial.log" && module_inserted=yes || module_inserted=no
 grep -q 'guest ready' "$artifact_root/qemu-serial.log" && guest_ready=yes || guest_ready=no
 grep -q 'BUG: KASAN:' "$artifact_root/qemu-serial.log" && kasan=yes || kasan=no

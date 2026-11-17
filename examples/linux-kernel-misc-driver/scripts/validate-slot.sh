@@ -21,17 +21,20 @@ jq -e -s '
       .[0].runtime.rootfs_cpio, .[0].payloads.module_ko;
       type == "string" and length > 0) and
   (.[0] as $s | ($s.work_dir == ("/srv/pocenv/slots/" + $s.slot_id)) and
-    ($s.runtime.rootfs_cpio == ($s.work_dir + "/rootfs.cpio")) and
+    ($s.runtime.kernel_image == ($s.work_dir + "/runtime/Image")) and
+    ($s.runtime.rootfs_cpio == ($s.work_dir + "/runtime/rootfs.cpio")) and
+    ($s.payloads.module_ko == ($s.work_dir + "/payloads/vuln_misc.ko")) and
     ($s.logs.serial_log == ($s.work_dir + "/run/qemu-serial.log")) and
     ($s.logs.evidence_dir == ($s.work_dir + "/evidence")) and
     ($s.run.poc_in == ($s.work_dir + "/poc_in")) and
-    ($s.runtime.kernel_image == "/srv/pocenv/shared/runtime/Image") and
     ($s.runtime.rootfs_template == "/srv/pocenv/shared/runtime/rootfs.cpio"))
 ' "$slot_json" >/dev/null || { echo "slot does not satisfy the remote SSH contract: $slot_json" >&2; exit 2; }
 export POCENV_ENV_BUNDLE_ROOT="${POCENV_ENV_BUNDLE_ROOT:-$(cd "$(dirname "$0")/../environment_bundle" && pwd)}"
 slot_id="$(jq -r -s '.[0].slot_id' "$slot_json")"
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-"$repo_root/environment_bundle/scripts/ssh-exec.sh" "$slot_json" pocenv-verify --slot "$slot_id" >/dev/null
+source "$repo_root/environment_bundle/lib/ssh-common.sh"
+env_load_ssh_slot "$slot_json"
+ssh_exec pocenv-verify --slot "$slot_id" >/dev/null
 echo "slot-validation=ok"
 echo "slot_id=$slot_id"
 echo "transport=ssh"

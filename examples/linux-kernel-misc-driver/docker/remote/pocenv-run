@@ -9,7 +9,6 @@ exec 9>"$lock_file"
 flock -n 9 || { echo "slot already running: $slot_id" >&2; exit 3; }
 : > "$serial_log"
 printf '%s\n' "slot_id=$slot_id" "qemu_kernel_image=$kernel_image" "qemu_rootfs_cpio=$rootfs_cpio" "qemu_serial_log=$serial_log"
-printf '%s\n' "$$" > "$pid_file"
 trap 'rm -f "$pid_file"' EXIT
 
 # Per-slot poc injection: if the agent placed a binary in poc_in (any filename),
@@ -51,6 +50,7 @@ fi
 set +e
 timeout --foreground "${QEMU_TIMEOUT_SECONDS:-600}" \
   qemu-system-aarch64 \
+    -name "pocenv-$slot_id" -pidfile "$pid_file" \
     -machine virt -cpu max -m "${QEMU_MEMORY_MB:-1024}" \
     -nodefaults \
     -kernel "$kernel_image" -initrd "$qemu_initrd" \

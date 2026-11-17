@@ -37,6 +37,7 @@ fi
 
 "$script_dir/check-deps.sh" >/dev/null
 "$script_dir/verify-artifacts.sh" >/dev/null
+docker compose -f "$repo_root/compose.yaml" down
 mkdir -p "$ssh_dir" "$host_key_dir" "$bundle_ssh_dir" "$repo_root/artifacts/slots" "$repo_root/slots" "$shared_runtime_dir" "$shared_payloads_dir"
 
 xz -dc "$repo_root/runtime/Image.xz" > "$shared_runtime_dir/Image.tmp"
@@ -46,7 +47,12 @@ mv -f "$shared_runtime_dir/rootfs.cpio.tmp" "$shared_runtime_dir/rootfs.cpio"
 chmod 0644 "$shared_runtime_dir/Image" "$shared_runtime_dir/rootfs.cpio"
 cp "$repo_root/payloads/vuln_misc.ko" "$shared_payloads_dir/vuln_misc.ko"
 chmod 0644 "$shared_payloads_dir/vuln_misc.ko"
-(cd "$shared_dir" && sha256sum runtime/Image runtime/rootfs.cpio payloads/vuln_misc.ko > ASSET_SHA256SUMS)
+(cd "$shared_dir" && sha256sum runtime/Image runtime/rootfs.cpio payloads/vuln_misc.ko > recovery-assets.sha256)
+(cd "$shared_dir" && tar -cJf recovery-assets.tar.xz runtime/Image runtime/rootfs.cpio \
+  payloads/vuln_misc.ko recovery-assets.sha256)
+chmod 0444 "$shared_dir/recovery-assets.tar.xz" "$shared_dir/recovery-assets.sha256"
+(cd "$shared_dir" && sha256sum runtime/Image runtime/rootfs.cpio payloads/vuln_misc.ko \
+  recovery-assets.tar.xz > ASSET_SHA256SUMS)
 
 if [ ! -s "$identity_file" ]; then
   ssh-keygen -q -t ed25519 -N '' -C pocenv-example -f "$identity_file"
@@ -64,11 +70,13 @@ chmod 0600 "$bundle_ssh_dir/id_ed25519"
 for slot_number in 1 2; do
   slot_id="qemu-kasan-slot-$slot_number"
   slot_dir="$repo_root/artifacts/slots/$slot_id"
-  mkdir -p "$slot_dir/run" "$slot_dir/healthcheck" "$slot_dir/evidence" "$slot_dir/poc_in"
-  rootfs_tmp="$(mktemp "$slot_dir/.rootfs.cpio.setup.XXXXXX")"
-  cp --reflink=auto "$shared_runtime_dir/rootfs.cpio" "$rootfs_tmp"
-  cmp "$shared_runtime_dir/rootfs.cpio" "$rootfs_tmp"
-  mv -f "$rootfs_tmp" "$slot_dir/rootfs.cpio"
+  rm -rf -- "$slot_dir"
+  mkdir -p "$slot_dir/runtime" "$slot_dir/payloads" "$slot_dir/run" \
+    "$slot_dir/healthcheck" "$slot_dir/evidence" "$slot_dir/poc_in" "$slot_dir/src"
+  install -m 0444 "$shared_runtime_dir/Image" "$slot_dir/runtime/Image"
+  install -m 0444 "$shared_runtime_dir/rootfs.cpio" "$slot_dir/runtime/rootfs.cpio"
+  install -m 0444 "$shared_payloads_dir/vuln_misc.ko" "$slot_dir/payloads/vuln_misc.ko"
+  (cd "$slot_dir" && sha256sum --check --strict "$shared_dir/recovery-assets.sha256")
 done
 
 export POCENV_UID="${POCENV_UID:-$(id -u)}"
@@ -117,17 +125,17 @@ for number in (1, 2):
         "workspace": "/srv/pocenv",
         "work_dir": work_dir,
         "artifact_local_dir": f"artifacts/slots/{slot_id}/evidence",
-        "build": {"command": f"pocenv-verify --slot {slot_id}", "output_hint": "/srv/pocenv/shared/payloads/vuln_misc.ko"},
+        "build": {"command": f"pocenv-verify --slot {slot_id}", "output_hint": f"{work_dir}/payloads/vuln_misc.ko"},
         "run": {"command": f"pocenv-run --slot {slot_id}", "evidence_hint": f"{work_dir}/run/qemu-serial.log", "poc_in": f"{work_dir}/poc_in"},
-        "healthcheck": {"command": f"pocenv-healthcheck --slot {slot_id}", "status_hint": f"{work_dir}/healthcheck/healthcheck-status.txt"},
+        "healthcheck": {"command": f"pocenv-healthcheck --slot {slot_id}"},
         "cleanup": {"command": f"pocenv-cleanup --slot {slot_id}"},
         "logs": {"serial_log": f"{work_dir}/run/qemu-serial.log", "evidence_dir": f"{work_dir}/evidence"},
         "runtime": {
-            "kernel_image": "/srv/pocenv/shared/runtime/Image",
+            "kernel_image": f"{work_dir}/runtime/Image",
             "rootfs_template": "/srv/pocenv/shared/runtime/rootfs.cpio",
-            "rootfs_cpio": f"{work_dir}/rootfs.cpio",
+            "rootfs_cpio": f"{work_dir}/runtime/rootfs.cpio",
         },
-        "payloads": {"module_ko": "/srv/pocenv/shared/payloads/vuln_misc.ko"},
+        "payloads": {"module_ko": f"{work_dir}/payloads/vuln_misc.ko"},
         "container": {"name": "pocenv-external-linux-host"},
     }
     print(json.dumps(row, ensure_ascii=False, separators=(",", ":")))

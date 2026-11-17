@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 legacy_prefix="BRAIN""AFK"
 
@@ -13,7 +14,7 @@ env_cfg() {
 
 bundle_root="$(env_cfg ENV_BUNDLE_ROOT "$(cd "$script_dir/.." && pwd)")"
 
-znq_env_path() {
+resolve_bundle_path() {
   local value="$1"
   local legacy_token='${'"$legacy_prefix"'_ENV_BUNDLE_ROOT}'
   case "$value" in
@@ -40,8 +41,8 @@ env_load_ssh_slot() {
   ssh_host="$(jq -r -s '.[0].ssh.host' "$slot_json")"
   ssh_port="$(jq -r -s '.[0].ssh.port' "$slot_json")"
   ssh_user="$(jq -r -s '.[0].ssh.user' "$slot_json")"
-  identity_file="$(znq_env_path "$(jq -r -s '.[0].ssh.identity_file' "$slot_json")")"
-  known_hosts_file="$(znq_env_path "$(jq -r -s '.[0].ssh.known_hosts_file' "$slot_json")")"
+  identity_file="$(resolve_bundle_path "$(jq -r -s '.[0].ssh.identity_file' "$slot_json")")"
+  known_hosts_file="$(resolve_bundle_path "$(jq -r -s '.[0].ssh.known_hosts_file' "$slot_json")")"
   test -s "$identity_file" || { echo "missing SSH identity: $identity_file" >&2; return 2; }
   test -s "$known_hosts_file" || { echo "missing SSH known_hosts: $known_hosts_file" >&2; return 2; }
   case "$identity_file" in
@@ -59,4 +60,27 @@ env_load_ssh_slot() {
     -p "$ssh_port"
   )
   ssh_target="$ssh_user@$ssh_host"
+}
+
+ssh_exec() {
+  [ "$#" -gt 0 ] || { echo "ssh_exec requires a remote command" >&2; return 2; }
+  local remote_command
+  printf -v remote_command '%q ' "$@"
+  ssh "${ssh_options[@]}" "$ssh_target" -- "$remote_command"
+}
+
+ssh_copy_from() {
+  [ "$#" -eq 2 ] || { echo "ssh_copy_from requires REMOTE_PATH LOCAL_PATH" >&2; return 2; }
+  local remote_path="$1"
+  local local_path="$2"
+  [[ "$remote_path" == /srv/pocenv/slots/"$slot_id"/* ]] || {
+    echo "remote path is outside selected slot: $remote_path" >&2
+    return 2
+  }
+  mkdir -p "$(dirname "$local_path")"
+  local scp_options=("${ssh_options[@]}")
+  for ((index = 0; index < ${#scp_options[@]}; index++)); do
+    if [ "${scp_options[$index]}" = -p ]; then scp_options[$index]=-P; fi
+  done
+  scp "${scp_options[@]}" "$ssh_target:$remote_path" "$local_path"
 }

@@ -1,39 +1,36 @@
 ---
 name: debug-poc
-description: Collect the leased slot log and assess kernel KASAN evidence.
+description: 收集并分析当前租用 slot 的完整内核串口日志。
 ---
 
-# Debug PoC
+# 诊断 PoC
 
-Collect the serial log from the same leased slot, then report whether it
-contains a KASAN finding. Do not read or change another slot.
+## 目标
 
-~~~bash
-set -euo pipefail
-slot_json="${BRAINAFK_ENV_SLOT_JSON:?}"
-bundle_root="${BRAINAFK_ENV_BUNDLE_ROOT:?}"
-artifact_root="${BRAINAFK_ARTIFACT_ROOT:?}"
-remote_serial="$(jq -r '.logs.serial_log' "$slot_json")"
-mkdir -p "$artifact_root"
-"$bundle_root/scripts/ssh-copy-from.sh" "$remote_serial" \
-  "$artifact_root/qemu-serial.log"
-sha256sum "$artifact_root/qemu-serial.log" > "$artifact_root/evidence-index.txt"
-grep -q 'module inserted' "$artifact_root/qemu-serial.log" && module=yes || module=no
-grep -q 'guest ready' "$artifact_root/qemu-serial.log" && ready=yes || ready=no
-grep -q 'BUG: KASAN:' "$artifact_root/qemu-serial.log" && kasan=yes || kasan=no
-printf 'module=%s\nready=%s\nkasan=%s\n' "$module" "$ready" "$kasan" \
-  > "$artifact_root/evidence-status.txt"
-cat "$artifact_root/evidence-status.txt"
-~~~
+收集当前租用 slot 的完整内核串口日志，根据漏洞报告检查 PoC 执行期间的模块行为。目标内核启用
+KASAN；如日志出现 KASAN 报告，查看其中的访问类型、大小和调用栈，作为模块诊断信息。
 
-Interpret the result:
+## 收集日志
 
-| Result | Meaning |
+运行收集 helper：
+
+```bash
+"$BRAINAFK_ENV_BUNDLE_ROOT/handbooks/debug-poc/scripts/collect-evidence.sh"
+```
+
+helper 从所选 slot 拉取完整的 `qemu-serial.log`，计算 SHA-256，并生成状态摘要。产物保存在
+`$BRAINAFK_ARTIFACT_ROOT`：
+
+- `qemu-serial.log`：完整串口日志，是分析的主要依据。
+- `evidence-index.txt`：日志文件的 SHA-256。
+- `evidence-status.txt`：模块加载、guest ready 和是否检测到 KASAN 报告的标记。
+
+## 分析结果
+
+状态摘要列出 helper 在日志中找到的标记。阅读完整日志，结合报告检查模块行为、调用结果和内核状态。
+
+| 摘要标记 | 分析方向 |
 | --- | --- |
-| module=yes, ready=yes, kasan=yes | The PoC reached a kernel memory error; cite the KASAN access and stack. |
-| module=yes, ready=yes, kasan=no | The environment ran; the PoC has not demonstrated the reported issue. |
-| module=no or ready=no | Diagnose the boot or asset failure before judging the PoC. |
-
-Keep qemu-serial.log, its SHA-256 index, and the relevant KASAN lines as
-evidence. KASAN instruments the kernel; it is distinct from userspace
--fsanitize=address.
+| `module=yes`、`ready=yes` | 检查 PoC 执行期间的完整日志，并与漏洞报告中的行为对照。 |
+| `kasan=yes` | 查看 KASAN 报告中的访问信息和调用栈，结合 PoC 行为分析。 |
+| `module=no` 或 `ready=no` | 先检查启动、模块加载和 PoC 执行过程，再判断是否得到有效结果。 |

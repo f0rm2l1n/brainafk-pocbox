@@ -4,7 +4,7 @@
 The caller prepares a checkout (this example's source), one or more Markdown
 vulnerability reports, and an LLM backend. The SDK starts one task, leases one
 of the two slots from slots.jsonl, and drives compile/run/debug handbooks to
-produce KASAN evidence for each report.
+exercise the vulnerable kernel module and inspect its complete console log.
 
 Usage (see the example README for the shell wrapper):
 

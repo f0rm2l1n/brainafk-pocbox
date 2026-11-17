@@ -1,35 +1,33 @@
 ---
 name: run-poc
-description: Boot the leased QEMU slot and run its staged C PoC.
+description: 启动当前租用的 QEMU slot，在 guest 中运行已编译的 C PoC。
 ---
 
-# Run PoC
+# 运行 PoC
 
-Run the static ELF staged by compile-poc on the leased slot. Do not select or
-operate another slot.
+## 目标
 
-~~~bash
-set -euo pipefail
-slot_json="${BRAINAFK_ENV_SLOT_JSON:?}"
-bundle_root="${BRAINAFK_ENV_BUNDLE_ROOT:?}"
-artifact_root="${BRAINAFK_ARTIFACT_ROOT:?}"
-slot_id="$(jq -r '.slot_id' "$slot_json")"
-mkdir -p "$artifact_root"
-set +e
-"$bundle_root/scripts/ssh-exec.sh" \
-  env QEMU_TIMEOUT_SECONDS="${QEMU_TIMEOUT_SECONDS:-90}" \
-  pocenv-run --slot "$slot_id" > "$artifact_root/run.stdout.log" 2>&1
-run_exit=$?
-set -e
-"$bundle_root/scripts/ssh-copy-from.sh" \
-  "$(jq -r '.logs.serial_log' "$slot_json")" \
-  "$artifact_root/qemu-serial.log"
-printf 'run_exit=%s\n' "$run_exit" > "$artifact_root/run-status.txt"
-grep -q 'module inserted' "$artifact_root/qemu-serial.log"
-grep -q 'guest ready' "$artifact_root/qemu-serial.log"
-~~~
+启动 `$BRAINAFK_ENV_SLOT_JSON` 指定的 guest，并执行 `compile-poc` 放入该 slot 的静态 ELF。
+helper 会等待 guest 运行，随后把完整内核串口日志拉回本地 attempt 产物目录。它只操作当前
+租用的 slot。
 
-Exit 0 means the guest shut down cleanly; 124 means the timeout elapsed. Both
-can produce a usable log. The serial log must show the module loaded and the
-guest reached its ready state. A BUG: KASAN: report is the PoC result, not a
-requirement for environment readiness.
+## 运行
+
+编译步骤成功后执行：
+
+```bash
+"$BRAINAFK_ENV_BUNDLE_ROOT/handbooks/run-poc/scripts/run-poc.sh"
+```
+
+默认运行上限为 90 秒，可通过 `QEMU_TIMEOUT_SECONDS` 调整。helper 会保存以下文件：
+
+- `qemu-serial.log`：guest 的完整内核串口日志，供后续诊断使用。
+- `run.stdout.log`：远端启动命令的输出。
+- `run-status.txt`：QEMU 的退出码。
+
+这些文件位于 `$BRAINAFK_ARTIFACT_ROOT`。运行结果需要结合完整串口日志判断：确认模块已加载、
+guest 已进入 ready 状态，再检查 PoC 对漏洞模块产生的实际行为。
+
+如果运行以退出码 `124` 结束，表示达到运行时限；先查看已保存的日志，再判断 PoC 是否失败。
+如果缺少模块加载或 ready 标记，也先从完整日志区分启动问题、PoC 行为和环境问题，不要只凭
+helper 的退出码下结论。

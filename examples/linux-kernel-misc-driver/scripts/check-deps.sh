@@ -2,7 +2,7 @@
 set -euo pipefail
 
 missing=()
-for command_name in bash docker ssh ssh-keygen ssh-keyscan scp python3 jq sha256sum xz cpio cmp awk git; do
+for command_name in bash docker ssh ssh-keygen ssh-keyscan scp python3 jq sha256sum xz cpio tar cmp awk git; do
   command -v "$command_name" >/dev/null || missing+=("$command_name")
 done
 if [ "${#missing[@]}" -gt 0 ]; then

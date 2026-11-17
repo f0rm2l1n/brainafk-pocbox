@@ -35,7 +35,7 @@ mkdir -p "$artifact_root"
 
 # Cross-compile the validation-only fixture on the remote slot HOST (complete
 # Debian cross toolchain), staging it directly into the slot's poc_in as /poc.
-"$repo_root/environment_bundle/scripts/ssh-build.sh" \
+"$repo_root/environment_bundle/handbooks/compile-poc/scripts/ssh-build.sh" "$selected_slot" \
   --include "$repo_root/src/zhongjing_sec_vuln_ioctl.h" \
   "$repo_root/../../harness/linux-kernel-misc-driver/trigger.c" poc >/dev/null
 

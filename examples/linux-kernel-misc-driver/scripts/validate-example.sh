@@ -14,14 +14,19 @@ required_paths=(
   docker/remote/pocenv-verify docker/remote/pocenv-run docker/remote/pocenv-healthcheck docker/remote/pocenv-cleanup
   environment_bundle/bundle.yaml environment_bundle/docs/ENVIRONMENT_GUIDE.md
   environment_bundle/handbooks/compile-poc/SKILL.md environment_bundle/handbooks/run-poc/SKILL.md environment_bundle/handbooks/debug-poc/SKILL.md
-  environment_bundle/scripts/ssh-common.sh environment_bundle/scripts/ssh-exec.sh environment_bundle/scripts/ssh-copy-from.sh environment_bundle/scripts/ssh-copy-to.sh environment_bundle/scripts/ssh-build.sh
+  environment_bundle/lib/ssh-common.sh
+  environment_bundle/handbooks/compile-poc/scripts/ssh-build.sh
+  environment_bundle/handbooks/run-poc/scripts/run-poc.sh
+  environment_bundle/handbooks/debug-poc/scripts/collect-evidence.sh
   environment_bundle/scripts/activate-on-lease.sh environment_bundle/scripts/healthcheck-on-lease.sh environment_bundle/scripts/cleanup-slot.sh
 )
 for path in "${required_paths[@]}"; do test -f "$path" || { echo "missing required path: $path" >&2; exit 2; }; done
-for shell_file in scripts/*.sh environment_bundle/scripts/*.sh docker/pocenv-entrypoint.sh docker/remote/*; do
+for shell_file in scripts/*.sh environment_bundle/scripts/*.sh \
+  environment_bundle/handbooks/*/scripts/*.sh docker/pocenv-entrypoint.sh docker/remote/*; do
   bash -n "$shell_file"
   test -x "$shell_file" || { echo "shell script is not executable: $shell_file" >&2; exit 2; }
 done
+for shell_file in environment_bundle/lib/*.sh; do bash -n "$shell_file"; done
 test -s "$inventory" || { echo "missing slot inventory; run scripts/setup-devices.sh" >&2; exit 2; }
 jq -e -s '
   length == 2 and ([.[].slot_id] | sort == ["qemu-kasan-slot-1", "qemu-kasan-slot-2"]) and
@@ -29,12 +34,16 @@ jq -e -s '
   all(.[]; (.ssh.host | type == "string" and length > 0) and (.ssh.port | type == "number" and . > 0 and . < 65536)) and
   ([.[].container.name] | unique == ["pocenv-external-linux-host"]) and
   ([.[].work_dir] | unique | length == 2) and
+  ([.[].runtime.kernel_image] | unique | length == 2) and
   ([.[].runtime.rootfs_cpio] | unique | length == 2) and
+  ([.[].payloads.module_ko] | unique | length == 2) and
   ([.[].logs.serial_log] | unique | length == 2) and
   ([.[].run.poc_in] | unique | length == 2) and
-  ([.[].runtime.kernel_image] | unique == ["/srv/pocenv/shared/runtime/Image"]) and
   ([.[].runtime.rootfs_template] | unique == ["/srv/pocenv/shared/runtime/rootfs.cpio"]) and
-  all(.[]; . as $s | $s.transport.kind == "ssh" and ($s.runtime.rootfs_cpio | startswith($s.work_dir + "/")))
+  all(.[]; . as $s | $s.transport.kind == "ssh" and
+    ($s.runtime.kernel_image | startswith($s.work_dir + "/")) and
+    ($s.runtime.rootfs_cpio | startswith($s.work_dir + "/")) and
+    ($s.payloads.module_ko | startswith($s.work_dir + "/")))
 ' "$inventory" >/dev/null || { echo "inventory must describe two isolated slots behind one published SSH endpoint" >&2; exit 2; }
 while IFS= read -r row; do
   selected="$(mktemp)"; printf '%s\n' "$row" > "$selected"

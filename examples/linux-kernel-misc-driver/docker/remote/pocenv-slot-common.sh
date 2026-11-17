@@ -4,9 +4,11 @@ pocenv_load_slot() {
   [[ "$slot_id" =~ ^qemu-kasan-slot-[1-9][0-9]*$ ]] || { echo "invalid slot id: $slot_id" >&2; return 2; }
   shared_dir=/srv/pocenv/shared
   slot_dir="/srv/pocenv/slots/$slot_id"
-  kernel_image="$shared_dir/runtime/Image"
+  slots_dir=/srv/pocenv/slots
+  kernel_image="$slot_dir/runtime/Image"
   rootfs_template="$shared_dir/runtime/rootfs.cpio"
-  rootfs_cpio="$slot_dir/rootfs.cpio"
+  rootfs_cpio="$slot_dir/runtime/rootfs.cpio"
+  module_ko="$slot_dir/payloads/vuln_misc.ko"
   run_dir="$slot_dir/run"
   health_dir="$slot_dir/healthcheck"
   evidence_dir="$slot_dir/evidence"
@@ -20,4 +22,6 @@ pocenv_require_slot_files() {
   test -s "$rootfs_template" || { echo "missing rootfs template: $rootfs_template" >&2; return 2; }
   test -s "$rootfs_cpio" || { echo "missing working rootfs: $rootfs_cpio" >&2; return 2; }
   case "$rootfs_cpio" in "$slot_dir"/*) ;; *) echo "working rootfs escaped slot" >&2; return 2 ;; esac
+  test -s "$module_ko" || { echo "missing slot module: $module_ko" >&2; return 2; }
+  (cd "$slot_dir" && sha256sum --check --strict "$shared_dir/recovery-assets.sha256")
 }

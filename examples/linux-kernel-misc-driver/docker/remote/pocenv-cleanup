@@ -3,25 +3,104 @@ set -euo pipefail
 source /usr/local/lib/pocenv/slot-common.sh
 [ "${1:-}" = --slot ] || { echo "usage: pocenv-cleanup --slot SLOT_ID" >&2; exit 2; }
 pocenv_load_slot "${2:-}"
-test -s "$rootfs_template" || { echo "missing rootfs template: $rootfs_template" >&2; exit 2; }
-mkdir -p "$slot_dir" "$run_dir" "$health_dir" "$evidence_dir" "$poc_in_dir"
-pkill -TERM -f -- "qemu-system-aarch64.*$run_dir" 2>/dev/null || true
+
+archive="$shared_dir/recovery-assets.tar.xz"
+manifest="$shared_dir/recovery-assets.sha256"
+test -s "$archive" || { echo "missing recovery archive: $archive" >&2; exit 2; }
+test -s "$manifest" || { echo "missing recovery manifest: $manifest" >&2; exit 2; }
+
+qemu_pattern="qemu-system-aarch64.*-name pocenv-$slot_id"
+pkill -TERM -f "$qemu_pattern" 2>/dev/null || true
 for _attempt in $(seq 1 50); do
-  pgrep -f -- "qemu-system-aarch64.*$run_dir" >/dev/null 2>&1 || break
+  pgrep -f "$qemu_pattern" >/dev/null 2>&1 || break
   sleep 0.1
 done
-pkill -KILL -f -- "qemu-system-aarch64.*$run_dir" 2>/dev/null || true
-rm -f "$pid_file"
-rm -f "$run_dir"/.boot.* "$run_dir"/.poc-only.* 2>/dev/null || true
-rm -rf "$run_dir"/.poc-staging.* 2>/dev/null || true
-(cd "$shared_dir" && grep '  runtime/rootfs.cpio$' ASSET_SHA256SUMS | sha256sum --check --strict - >/dev/null)
-rootfs_tmp="$(mktemp "$slot_dir/.rootfs.cpio.reset.XXXXXX")"
-trap 'rm -f "$rootfs_tmp"' EXIT
-cp --reflink=auto "$rootfs_template" "$rootfs_tmp"
-cmp "$rootfs_template" "$rootfs_tmp"
-mv -f "$rootfs_tmp" "$rootfs_cpio"
-trap - EXIT
-cmp "$rootfs_template" "$rootfs_cpio"
+pkill -KILL -f "$qemu_pattern" 2>/dev/null || true
+for _attempt in $(seq 1 20); do
+  pgrep -f "$qemu_pattern" >/dev/null 2>&1 || break
+  sleep 0.1
+done
+if pgrep -f "$qemu_pattern" >/dev/null 2>&1; then
+  echo "could not stop QEMU for slot $slot_id" >&2
+  exit 3
+fi
+runner_pattern="pocenv-run.*--slot $slot_id"
+pkill -TERM -f "$runner_pattern" 2>/dev/null || true
+for _attempt in $(seq 1 20); do
+  pgrep -f "$runner_pattern" >/dev/null 2>&1 || break
+  sleep 0.1
+done
+pkill -KILL -f "$runner_pattern" 2>/dev/null || true
+if pgrep -f "$runner_pattern" >/dev/null 2>&1; then
+  echo "could not stop runner for slot $slot_id" >&2
+  exit 3
+fi
+(cd "$shared_dir" && sha256sum --check --strict ASSET_SHA256SUMS)
+
+recovery_tmp="$(mktemp -d "/tmp/pocenv-recovery-$slot_id.XXXXXX")"
+restore_dir=""
+backup_dir=""
+restore_active=no
+restore_old=no
+cleanup_exit() {
+  exit_code=$?
+  if [ -n "$restore_dir" ] && [ -d "$restore_dir" ]; then
+    rm -rf -- "$restore_dir"
+  fi
+  rm -rf -- "$recovery_tmp"
+  if [ "$restore_active" = yes ] && { [ -e "$backup_dir" ] || [ -L "$backup_dir" ]; }; then
+    rm -rf -- "$slot_dir"
+    mv -- "$backup_dir" "$slot_dir"
+  elif [ "$restore_old" = yes ] && { [ -e "$backup_dir" ] || [ -L "$backup_dir" ]; }; then
+    mv -- "$backup_dir" "$slot_dir"
+  fi
+  exit "$exit_code"
+}
+trap cleanup_exit EXIT
+
+tar -xJf "$archive" -C "$recovery_tmp"
+(cd "$recovery_tmp" && sha256sum --check --strict recovery-assets.sha256)
+for required in runtime/Image runtime/rootfs.cpio payloads/vuln_misc.ko; do
+  test -s "$recovery_tmp/$required" || { echo "recovery archive missing $required" >&2; exit 2; }
+done
+
+mkdir -p "$slots_dir"
+backup_dir="$(mktemp -d "$slots_dir/.$slot_id.previous.XXXXXX")"
+rmdir "$backup_dir"
+restore_dir="$(mktemp -d "$slots_dir/.$slot_id.restore.XXXXXX")"
+mkdir -p "$restore_dir/runtime" "$restore_dir/payloads" "$restore_dir/run" \
+  "$restore_dir/healthcheck" "$restore_dir/evidence" "$restore_dir/poc_in" \
+  "$restore_dir/src"
+install -m 0444 "$recovery_tmp/runtime/Image" "$restore_dir/runtime/Image"
+install -m 0444 "$recovery_tmp/runtime/rootfs.cpio" "$restore_dir/runtime/rootfs.cpio"
+install -m 0444 "$recovery_tmp/payloads/vuln_misc.ko" "$restore_dir/payloads/vuln_misc.ko"
+chmod 0755 "$restore_dir" "$restore_dir/runtime" "$restore_dir/payloads"
+chmod 0755 "$restore_dir/run" "$restore_dir/healthcheck" "$restore_dir/evidence" \
+  "$restore_dir/poc_in" "$restore_dir/src"
+
+if [ -e "$slot_dir" ] || [ -L "$slot_dir" ]; then
+  mv -- "$slot_dir" "$backup_dir"
+  restore_old=yes
+fi
+if mv -- "$restore_dir" "$slot_dir"; then
+  restore_dir=""
+  restore_active=yes
+else
+  echo "could not install clean slot tree: $slot_dir" >&2
+  exit 4
+fi
+find /tmp -maxdepth 1 -type f -name "$slot_id-*" -delete
+find /tmp -mindepth 1 -maxdepth 1 -type d \
+  -name "pocenv-recovery-$slot_id.*" ! -path "$recovery_tmp" -exec rm -rf -- {} +
+test -s "$kernel_image"
+test -s "$rootfs_cpio"
+test -s "$module_ko"
+(cd "$slot_dir" && sha256sum --check --strict "$manifest")
+rm -rf -- "$backup_dir"
+restore_old=no
+restore_active=no
 echo "cleanup=ok"
 echo "slot_id=$slot_id"
+echo "assets_restored=yes"
 echo "rootfs_restored=yes"
+echo "scratch_cleared=yes"
