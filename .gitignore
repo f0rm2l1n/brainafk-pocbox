@@ -1,0 +1,11 @@
+# Local slot materialization and runtime output
+examples/*/slots/slots.jsonl
+examples/*/artifacts/
+examples/*/environment_bundle/ssh/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Local validation harness (fixtures + captured evidence; not shipped)
+harness/

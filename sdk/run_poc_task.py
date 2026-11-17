@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Run a standalone BrainAFK PoC task against this example's two-slot bundle.
+
+The caller prepares a checkout (this example's source), one or more Markdown
+vulnerability reports, and an LLM backend. The SDK starts one task, leases one
+of the two slots from slots.jsonl, and drives compile/run/debug handbooks to
+produce KASAN evidence for each report.
+
+Usage (see the example README for the shell wrapper):
+
+    python3 sdk/run_poc_task.py \
+        --checkout /path/to/linux-kernel-misc-driver \
+        --report reports/real-report.md \
+        --bundle /path/to/linux-kernel-misc-driver/environment_bundle \
+        --slots /path/to/linux-kernel-misc-driver/slots/slots.jsonl \
+        --llm-url https://llm.example.com/v1 \
+        --llm-key sk-... --llm-provider opencode --llm-model model-name \
+        --root-dir /data/brainafk/poc-task-example-01
+
+This mirrors how brainafk_scheduler starts a standalone PoC task: the SDK is
+created with its own root_dir, start_task() takes a live checkout + reports +
+an external-bundle ScanEnvironmentInput, and status/result are polled until a
+terminal state.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from pathlib import Path
+
+from brainafk.sdk import (
+    BrainAFKPocEngine,
+    LLMConfig,
+    PocEngineConfig,
+    PocReportInput,
+    ScanEnvironmentInput,
+)
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--checkout", type=Path, required=True, help="repo_path passed to the SDK")
+    parser.add_argument("--report", action="append", default=[], help="Markdown report path (repeatable)")
+    parser.add_argument("--bundle", type=Path, required=True, help="external bundle root (environment_bundle/)")
+    parser.add_argument("--slots", type=Path, required=True, help="external slots.jsonl path")
+    parser.add_argument("--concurrency", type=int, default=1)
+    parser.add_argument("--root-dir", type=Path, required=True, help="private task root_dir")
+    parser.add_argument("--llm-provider", default="opencode")
+    parser.add_argument("--llm-url", required=True)
+    parser.add_argument("--llm-key", required=True)
+    parser.add_argument("--llm-model", default="")
+    parser.add_argument("--max-poc-attempts", type=int, default=1)
+    parser.add_argument("--engine-task-id", default=None)
+    parser.add_argument("--poll-interval", type=float, default=5.0)
+    args = parser.parse_args()
+    if not args.report:
+        parser.error("at least one --report is required")
+    return args
+
+
+async def _run(args: argparse.Namespace) -> int:
+    bundle = args.bundle.resolve()
+    slots = args.slots.resolve()
+    checkout = args.checkout.resolve()
+    for path in (bundle, slots, checkout):
+        if not path.exists():
+            raise SystemExit(f"path does not exist: {path}")
+    reports = [
+        PocReportInput(id=f"report-{index}", report_path=Path(p).resolve())
+        for index, p in enumerate(args.report, 1)
+    ]
+    async with BrainAFKPocEngine(args.root_dir) as engine:
+        started = await engine.start_task(
+            repo_path=checkout,
+            reports=reports,
+            engine_type="standalone-poc-example",
+            engine_task_id=args.engine_task_id,
+            concurrency=args.concurrency,
+            llm_config=LLMConfig(
+                provider=args.llm_provider,
+                url=args.llm_url,
+                key=args.llm_key,
+                model=args.llm_model,
+            ),
+            created_by="linux-kernel-misc-driver-example",
+            engine_config=PocEngineConfig(
+                environment_input=ScanEnvironmentInput(
+                    input_kind="external",
+                    external_bundle_path=str(bundle),
+                    external_slots_jsonl_path=str(slots),
+                    requested_count=args.concurrency,
+                ),
+                scheduler_task_max_attempts=1,
+                max_poc_attempts=args.max_poc_attempts,
+            ),
+        )
+        if not started.accepted:
+            raise SystemExit(f"start_task rejected: {started.error_message}")
+        print(f"task_id={started.task_id} reports={started.report_count}")
+
+        while True:
+            status = await engine.get_status()
+            print(status.model_dump(mode="json"))
+            if status.status in {"completed", "failed", "cancelled"}:
+                break
+            await asyncio.sleep(args.poll_interval)
+
+        result = await engine.get_result()
+        if result.error_message:
+            print(f"get_result error: {result.error_message}", file=sys.stderr)
+        print(f"result_path={result.report_path}")
+        print(f"counts={result.counts}")
+        for report in result.reports:
+            print(
+                f"report={report.report_id} status={report.status} "
+                f"poc_source={report.poc_source_path} summary={report.summary}"
+            )
+        return 0 if result.status == "completed" else 1
+
+
+def main() -> int:
+    return asyncio.run(_run(_parse_args()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
