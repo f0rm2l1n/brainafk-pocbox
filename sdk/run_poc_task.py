@@ -47,7 +47,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--slots", type=Path, required=True, help="external slots.jsonl path")
     parser.add_argument("--concurrency", type=int, default=1)
     parser.add_argument("--root-dir", type=Path, required=True, help="private task root_dir")
-    parser.add_argument("--llm-provider", default="opencode")
+    parser.add_argument("--llm-provider", choices=("opencode", "xiaoo"), default="opencode")
     parser.add_argument("--llm-url", required=True)
     parser.add_argument("--llm-key", required=True)
     parser.add_argument("--llm-model", default="")

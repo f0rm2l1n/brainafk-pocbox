@@ -9,7 +9,7 @@ env_load_ssh_slot
 artifact_root="$(env_cfg ARTIFACT_ROOT)"
 mkdir -p "$artifact_root"
 set +e
-ssh_exec env QEMU_TIMEOUT_SECONDS="${QEMU_TIMEOUT_SECONDS:-90}" \
+ssh_exec env QEMU_TIMEOUT_SECONDS="${QEMU_TIMEOUT_SECONDS:-600}" \
   pocenv-run --slot "$slot_id" > "$artifact_root/run.stdout.log" 2>&1
 run_exit=$?
 set -e

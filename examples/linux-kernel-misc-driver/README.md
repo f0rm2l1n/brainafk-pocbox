@@ -18,7 +18,7 @@ PoC 为静态 ARM64 ELF，在 QEMU guest 中调用 misc ioctl，再通过完整�
 
 ## 准备与本地验证
 
-宿主机依赖、BrainAFK venv 和 OpenCode 安装方式见仓库根目录 [INSTALL.md](../../INSTALL.md)。QEMU
+宿主机依赖、BrainAFK venv、OpenCode 和 xiaoO 安装方式见仓库根目录 [INSTALL.md](../../INSTALL.md)。QEMU
 与 AArch64 交叉编译工具链安装在 SSH 容器中。
 
 ```bash
@@ -34,13 +34,19 @@ SLOT_ID=qemu-kasan-slot-1 ./scripts/smoke-test.sh
 setup 会生成 `slots/slots.jsonl`、SSH 凭据和恢复包。新主机上必须重新运行 setup，使 slot inventory
 中的 SSH 地址和凭据与新部署一致。`smoke-test.sh` 使用仓库内测试 fixture
 确认 guest 启动并运行测试 fixture；fixture 不作为 SDK PoC 输入。
+QEMU 默认运行上限为 600 秒，可通过 `QEMU_TIMEOUT_SECONDS` 调整；本地 evidence 默认保存在
+`artifacts/evidence/<slot-id>/`，与会被 release cleanup 重建的 slot 工作目录分开。
 
 release cleanup 在 SSH 主机侧停止所选 QEMU，从只读恢复包重建该 slot 的 kernel、initramfs 和
 模块文件，并清空该 slot 的运行目录、PoC 文件与临时产物。
 
 ## 运行 SDK
 
-需要先从仓库根目录完成 `./scripts/install.sh`，并准备可用的 LLM endpoint 和 key。checkout 在任务期间必须保持不变。
+需要先从仓库根目录完成 `./scripts/install.sh`，并设置 `LLM_URL`、`LLM_KEY` 和 `LLM_MODEL` 为可用配置。checkout 在任务期间必须保持不变。
+
+SDK 的 Python API 配置项见仓库根目录 [SDK_PARAMETERS.md](../../SDK_PARAMETERS.md)。
+
+OpenCode：
 
 ```bash
 ../../scripts/run-poc-task.sh \
@@ -49,9 +55,23 @@ release cleanup 在 SSH 主机侧停止所选 QEMU，从只读恢复包重建该
   --bundle environment_bundle \
   --slots slots/slots.jsonl \
   --concurrency 1 \
-  --root-dir /tmp/brainafk-poc-task \
+  --root-dir /tmp/brainafk-poc-task-opencode \
   --llm-provider opencode \
-  --llm-url <URL> --llm-key <KEY> --llm-model <MODEL>
+  --llm-url "$LLM_URL" --llm-key "$LLM_KEY" --llm-model "$LLM_MODEL"
+```
+
+xiaoO：
+
+```bash
+../../scripts/run-poc-task.sh \
+  --checkout . \
+  --report reports/real-report.md \
+  --bundle environment_bundle \
+  --slots slots/slots.jsonl \
+  --concurrency 1 \
+  --root-dir /tmp/brainafk-poc-task-xiaoo \
+  --llm-provider xiaoo \
+  --llm-url "$LLM_URL" --llm-key "$LLM_KEY" --llm-model "$LLM_MODEL"
 ```
 
 `concurrency` 是同时申请的 slot 数，上限为 inventory 中可用的 slot 数。SDK 负责租约和 task

@@ -1,10 +1,10 @@
 # 安装与运行
 
-本指南从干净的 Linux 主机开始，按顺序准备 BrainAFK SDK、OpenCode、双 slot 环境并运行 PoC task。SDK 和 OpenCode 运行在主机上；QEMU guest 由示例的 SSH Docker 容器托管。
+本指南从干净的 Linux 主机开始，按顺序准备 BrainAFK SDK、OpenCode、xiaoO、双 slot 环境并运行 PoC task。SDK 和 agent CLI 运行在主机上；QEMU guest 由示例的 SSH Docker 容器托管。
 
 ## 主机依赖
 
-需要 Linux x86_64、Python 3.12 或更新版本、`venv`、Node.js 18 或更新版本、npm、Docker Engine 和 Docker Compose v2。示例脚本还使用 `bash`、`git`、`jq`、`xz`、`cpio`、`ssh`、`scp`、`ssh-keygen`、`ssh-keyscan`、`tar` 和常见 GNU 工具。
+需要 Linux x86_64、glibc 2.34 或更新版本、Python 3.12 或更新版本、`venv`、Docker Engine 和 Docker Compose v2。安装 OpenCode 时另需 Node.js 18 或更新版本和 npm；xiaoO-only 安装不需要 Node.js/npm。示例脚本还使用 `bash`、`git`、`jq`、`xz`、`cpio`、`ssh`、`scp`、`ssh-keygen`、`ssh-keyscan`、`sha256sum`、`tar` 和常见 GNU 工具。
 
 在 Debian/Ubuntu 上按发行版安装相应软件包。Ubuntu 24.04 的 Python 3 为 3.12；Debian Bookworm 自带 Python 3.11，需要从内部软件源安装 Python 3.12 或更新版本。
 
@@ -25,9 +25,9 @@ npm --version
 docker compose version
 ```
 
-当前 BrainAFK wheel 要求 Python `>=3.12`。OpenCode 使用 `opencode-ai@1.18.5`，与 `brainafk_scheduler` 的 SDK worker 配置一致；worker 使用 Node 18.19.1 和 npm 9.2.0。
+当前 BrainAFK wheel 要求 Python `>=3.12`，支持 `opencode` 和 `xiaoo` provider。OpenCode 使用 `opencode-ai@1.18.5`，与 `brainafk_scheduler` 的 SDK worker 配置一致。仓库同时提供官方 xiaoO `v0.2.3` Linux x86_64 CLI，这是当前 SDK 要求的最低兼容版本。
 
-## 安装 SDK 与 OpenCode
+## 安装 SDK 与 agent CLI
 
 从仓库根目录运行：
 
@@ -35,7 +35,7 @@ docker compose version
 ./scripts/install.sh
 ```
 
-脚本会在仓库根目录创建 `.venv`，安装 `resources/brainafk-*.whl` 及其 Python 依赖，并通过 npm 将 OpenCode 安装到 `.local/opencode/`。脚本不会改动系统 Python 或 npm 全局目录。
+脚本会在仓库根目录创建 `.venv` 并安装 `resources/brainafk-*.whl` 及其 Python 依赖。默认同时安装 OpenCode 和 xiaoO；也可用 `./scripts/install.sh --provider xiaoo` 或 `./scripts/install.sh --provider opencode` 只安装一种。xiaoO-only 不要求 Node.js 和 npm。脚本不会改动系统 Python 或 npm 全局目录。
 
 pip 和 npm 使用各自配置的包源。需要指定内网源时：
 
@@ -43,10 +43,10 @@ pip 和 npm 使用各自配置的包源。需要指定内网源时：
 PIP_INDEX_URL=http://<内网-pypi-源>/simple \
 PIP_TRUSTED_HOST=<内网-pypi-源主机名> \
 NPM_REGISTRY=http://<内网-npm-源>/ \
-./scripts/install.sh
+./scripts/install.sh --provider both
 ```
 
-默认 npm registry 沿用 scheduler worker 的配置 `http://mirrors.tools.huawei.com/npm`。OpenCode CLI 由 SDK 启动，不需要安装到 QEMU guest 或 SSH 容器中。
+默认 npm registry 沿用 scheduler worker 的配置 `http://mirrors.tools.huawei.com/npm`。两个 CLI 都由 SDK 启动，不需要安装到 QEMU guest 或 SSH 容器中。xiaoO 的来源和校验值见 `resources/cli/xiaoo/linux-x86_64/README.md`。
 
 ## 准备双 slot 环境
 
@@ -78,7 +78,7 @@ SLOT_ID=qemu-kasan-slot-1 ./scripts/smoke-test.sh
 
 ## 运行 PoC task
 
-在示例目录运行 SDK。把 endpoint、key 和模型替换为可用的 LLM 配置：
+在示例目录运行 SDK。先设置 `LLM_URL`、`LLM_KEY` 和 `LLM_MODEL` 为可用配置。使用 OpenCode：
 
 ```bash
 ../../scripts/run-poc-task.sh \
@@ -89,12 +89,28 @@ SLOT_ID=qemu-kasan-slot-1 ./scripts/smoke-test.sh
   --concurrency 1 \
   --root-dir /tmp/brainafk-poc-task \
   --llm-provider opencode \
-  --llm-url <LLM_URL> \
-  --llm-key <LLM_KEY> \
-  --llm-model <LLM_MODEL>
+  --llm-url "$LLM_URL" \
+  --llm-key "$LLM_KEY" \
+  --llm-model "$LLM_MODEL"
 ```
 
-`run-poc-task.sh` 自动使用 `.venv/bin/python`，并将 `.local/opencode/bin` 加入 `PATH`。执行器根据 `slots/slots.jsonl` 租用 slot；该文件由 setup 生成，不需要手工编写。
+使用 xiaoO 时只需替换 provider：
+
+```bash
+../../scripts/run-poc-task.sh \
+  --checkout . \
+  --report reports/real-report.md \
+  --bundle environment_bundle \
+  --slots slots/slots.jsonl \
+  --concurrency 1 \
+  --root-dir /tmp/brainafk-poc-task-xiaoo \
+  --llm-provider xiaoo \
+  --llm-url "$LLM_URL" \
+  --llm-key "$LLM_KEY" \
+  --llm-model "$LLM_MODEL"
+```
+
+`run-poc-task.sh` 自动使用 `.venv/bin/python`，并按 `--llm-provider` 检查对应 CLI。执行器根据 `slots/slots.jsonl` 租用 slot；该文件由 setup 生成，不需要手工编写。
 
 停止示例环境：
 

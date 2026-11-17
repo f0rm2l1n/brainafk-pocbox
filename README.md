@@ -14,7 +14,9 @@
 
 ## 准备与运行
 
-从干净主机安装 Python SDK 和 OpenCode、导入 Debian base image、启动两个 slot 并运行 PoC task，请按[安装指南](INSTALL.md)操作。
+从干净主机安装 Python SDK、OpenCode 和 xiaoO、导入 Debian base image、启动两个 slot 并运行 PoC task，请按[安装指南](INSTALL.md)操作。运行时可用 `--llm-provider opencode` 或 `--llm-provider xiaoo` 选择 agent CLI；只使用 xiaoO 时可通过 `./scripts/install.sh --provider xiaoo` 安装，不需要 Node.js/npm。
+
+Standalone PoC 的 Python SDK 参数、重试层级和本例 runner 的透传关系见[SDK 参数说明](SDK_PARAMETERS.md)。
 
 ```bash
 ./scripts/install.sh

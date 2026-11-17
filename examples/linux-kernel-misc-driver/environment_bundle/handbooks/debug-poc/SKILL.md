@@ -19,7 +19,8 @@ KASAN；如日志出现 KASAN 报告，查看其中的访问类型、大小和�
 ```
 
 helper 从所选 slot 拉取完整的 `qemu-serial.log`，计算 SHA-256，并生成状态摘要。产物保存在
-`$BRAINAFK_ARTIFACT_ROOT`：
+`$BRAINAFK_ARTIFACT_ROOT`，该目录属于当前 task attempt，独立于会在 release cleanup 时重建的远端
+slot 工作目录：
 
 - `qemu-serial.log`：完整串口日志，是分析的主要依据。
 - `evidence-index.txt`：日志文件的 SHA-256。

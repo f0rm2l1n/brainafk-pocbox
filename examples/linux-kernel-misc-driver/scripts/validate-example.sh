@@ -34,6 +34,7 @@ jq -e -s '
   all(.[]; (.ssh.host | type == "string" and length > 0) and (.ssh.port | type == "number" and . > 0 and . < 65536)) and
   ([.[].container.name] | unique == ["pocenv-external-linux-host"]) and
   ([.[].work_dir] | unique | length == 2) and
+  all(.[]; .artifact_local_dir == ("artifacts/evidence/" + .slot_id)) and
   ([.[].runtime.kernel_image] | unique | length == 2) and
   ([.[].runtime.rootfs_cpio] | unique | length == 2) and
   ([.[].payloads.module_ko] | unique | length == 2) and

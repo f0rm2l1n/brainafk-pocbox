@@ -19,7 +19,7 @@ helper 会等待 guest 运行，随后把完整内核串口日志拉回本地 at
 "$BRAINAFK_ENV_BUNDLE_ROOT/handbooks/run-poc/scripts/run-poc.sh"
 ```
 
-默认运行上限为 90 秒，可通过 `QEMU_TIMEOUT_SECONDS` 调整。helper 会保存以下文件：
+默认运行上限为 600 秒，可通过 `QEMU_TIMEOUT_SECONDS` 调整。helper 会保存以下文件：
 
 - `qemu-serial.log`：guest 的完整内核串口日志，供后续诊断使用。
 - `run.stdout.log`：远端启动命令的输出。
@@ -27,6 +27,7 @@ helper 会等待 guest 运行，随后把完整内核串口日志拉回本地 at
 
 这些文件位于 `$BRAINAFK_ARTIFACT_ROOT`。运行结果需要结合完整串口日志判断：确认模块已加载、
 guest 已进入 ready 状态，再检查 PoC 对漏洞模块产生的实际行为。
+这些是本次 attempt 的本地产物，不写入远端 slot 的临时 `evidence/` 工作目录。
 
 如果运行以退出码 `124` 结束，表示达到运行时限；先查看已保存的日志，再判断 PoC 是否失败。
 如果缺少模块加载或 ready 标记，也先从完整日志区分启动问题、PoC 行为和环境问题，不要只凭

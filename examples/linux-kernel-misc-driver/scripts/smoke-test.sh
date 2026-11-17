@@ -27,7 +27,7 @@ export POCENV_ENV_BUNDLE_ROOT="$repo_root/environment_bundle"
 "$script_dir/validate-slot.sh" "$selected_slot" >/dev/null
 
 slot_id="$(jq -r '.slot_id' "$selected_slot")"
-artifact_root="${POCENV_ARTIFACT_ROOT:-$repo_root/artifacts/slots/$slot_id/evidence}"
+artifact_root="${POCENV_ARTIFACT_ROOT:-$repo_root/artifacts/evidence/$slot_id}"
 mkdir -p "$artifact_root"
 
 "$script_dir/verify-artifacts.sh" >/dev/null
@@ -41,7 +41,7 @@ mkdir -p "$artifact_root"
 
 # Boot the guest and let the fixture run under KASAN.
 set +e
-QEMU_TIMEOUT_SECONDS="${QEMU_TIMEOUT_SECONDS:-90}" QEMU_MEMORY_MB="${QEMU_MEMORY_MB:-1024}" \
+QEMU_TIMEOUT_SECONDS="${QEMU_TIMEOUT_SECONDS:-600}" QEMU_MEMORY_MB="${QEMU_MEMORY_MB:-1024}" \
   "$script_dir/run.sh" "$selected_slot" > "$artifact_root/run.stdout.log" 2>&1
 run_exit=$?
 set -e

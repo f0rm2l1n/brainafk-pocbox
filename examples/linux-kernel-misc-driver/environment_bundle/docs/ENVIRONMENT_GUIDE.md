@@ -10,6 +10,10 @@ Agent 和 hooks 只操作该 slot。
 远端 /srv/pocenv/shared/recovery-assets.tar.xz。两个 guest 使用相同的二进制基线，但各自的
 slot 文件独立，释放时由恢复包重建。
 
+SDK handbooks 写入的产物保存在 `$BRAINAFK_ARTIFACT_ROOT`。本地脚本采集的证据默认保存在
+`examples/linux-kernel-misc-driver/artifacts/evidence/<slot-id>/`。远端 slot 内的 `evidence/`
+目录只作运行工作区，会在 release cleanup 时随 slot 一起重建。
+
 ## 目标与日志
 
 guest 运行 Linux 6.6 AArch64 内核并加载 misc ioctl 漏洞模块。Agent 针对

@@ -12,6 +12,6 @@ bundle_root="$repo_root/environment_bundle"
 source "$bundle_root/lib/ssh-common.sh"
 env_load_ssh_slot "$selected"
 ssh_exec env \
-  QEMU_TIMEOUT_SECONDS="${QEMU_TIMEOUT_SECONDS:-120}" \
+  QEMU_TIMEOUT_SECONDS="${QEMU_TIMEOUT_SECONDS:-600}" \
   QEMU_MEMORY_MB="${QEMU_MEMORY_MB:-1024}" \
   pocenv-run --slot "$slot_id"

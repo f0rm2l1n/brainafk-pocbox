@@ -38,7 +38,8 @@ fi
 "$script_dir/check-deps.sh" >/dev/null
 "$script_dir/verify-artifacts.sh" >/dev/null
 docker compose -f "$repo_root/compose.yaml" down
-mkdir -p "$ssh_dir" "$host_key_dir" "$bundle_ssh_dir" "$repo_root/artifacts/slots" "$repo_root/slots" "$shared_runtime_dir" "$shared_payloads_dir"
+mkdir -p "$ssh_dir" "$host_key_dir" "$bundle_ssh_dir" "$repo_root/artifacts/slots" \
+  "$repo_root/artifacts/evidence" "$repo_root/slots" "$shared_runtime_dir" "$shared_payloads_dir"
 
 xz -dc "$repo_root/runtime/Image.xz" > "$shared_runtime_dir/Image.tmp"
 xz -dc "$repo_root/runtime/rootfs.cpio.xz" > "$shared_runtime_dir/rootfs.cpio.tmp"
@@ -124,7 +125,7 @@ for number in (1, 2):
         "ssh": {"host": host, "port": int(port), "user": user, "identity_file": identity, "known_hosts_file": known_hosts},
         "workspace": "/srv/pocenv",
         "work_dir": work_dir,
-        "artifact_local_dir": f"artifacts/slots/{slot_id}/evidence",
+        "artifact_local_dir": f"artifacts/evidence/{slot_id}",
         "build": {"command": f"pocenv-verify --slot {slot_id}", "output_hint": f"{work_dir}/payloads/vuln_misc.ko"},
         "run": {"command": f"pocenv-run --slot {slot_id}", "evidence_hint": f"{work_dir}/run/qemu-serial.log", "poc_in": f"{work_dir}/poc_in"},
         "healthcheck": {"command": f"pocenv-healthcheck --slot {slot_id}"},
