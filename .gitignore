@@ -7,5 +7,9 @@ examples/*/environment_bundle/ssh/
 __pycache__/
 *.pyc
 
+# Local SDK runtime
+.venv/
+.local/
+
 # Local validation harness (fixtures + captured evidence; not shipped)
 harness/
