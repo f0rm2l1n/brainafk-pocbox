@@ -164,6 +164,18 @@ export CODEHUB_TOKEN='<customer-token>'
 OpenAI-compatible。内置的 `x-engine-task-id` / `x-engine-task-type` 由 SDK 自动发送，
 不能通过 `--llm-header` 覆盖。
 
+透传路径是：
+
+```text
+--llm-header NAME=VALUE
+  -> LLMConfig.headers
+  -> ScanProviderProfile.headers
+  -> OpenCode options.headers / xiaoO [llm.request_header_env]
+```
+
+`{env:VAR}` 必须在启动 runner 的 shell 中 `export`；runner 不会读取 `.env` 文件。字面量也可以，
+但会出现在命令行历史里。
+
 ## 查看 Agent 进度
 
 任务启动后，runner 会打印一条 `inspect:` 命令。也可以另开终端手动查看：

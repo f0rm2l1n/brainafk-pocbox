@@ -107,6 +107,9 @@ export CODEHUB_TOKEN='<customer-token>'
 
 `{env:VAR}` 会在 SDK 进程环境里解析；也可以直接传字面量，但不建议把密钥放进命令行历史。
 
+`--llm-header` 透传到 `LLMConfig.headers`，最终写入 OpenCode provider headers 或 xiaoO 的
+`[llm.request_header_env]`。内置 `x-engine-*` 由 SDK 自动添加，不能覆盖。
+
 任务运行期间可以另开终端查看 OpenCode 对话进度：
 
 ```bash

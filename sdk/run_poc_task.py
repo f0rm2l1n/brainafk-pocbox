@@ -22,6 +22,18 @@ This mirrors how brainafk_scheduler starts a standalone PoC task: the SDK is
 created with its own root_dir, start_task() takes a live checkout + reports +
 an external-bundle ScanEnvironmentInput, and status/result are polled until a
 terminal state.
+
+Request-header passthrough:
+    --llm-header is repeatable and maps to LLMConfig.headers. Values may be
+    literals or {env:VAR} references; export VAR before starting the runner.
+    OpenCode writes them to the generated provider options.headers/xiaoO writes
+    [llm.request_header_env]. Built-in x-engine-task-id/x-engine-task-type
+    headers are added automatically and cannot be overridden.
+
+    export CODEHUB_TOKEN='<customer-token>'
+    python3 sdk/run_poc_task.py ... \
+        --llm-header 'X-Codehub={env:CODEHUB_TOKEN}' \
+        --llm-header 'X-Tenant=tenant-a'
 """
 
 from __future__ import annotations
@@ -41,7 +53,18 @@ from brainafk.sdk import (
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Header example:\n"
+            "  export CODEHUB_TOKEN='<customer-token>'\n"
+            "  ... --llm-header 'X-Codehub={env:CODEHUB_TOKEN}' "
+            "--llm-header 'X-Tenant=tenant-a'\n"
+            "Values may be literal or {env:VAR}; built-in x-engine-* headers "
+            "are automatic."
+        ),
+    )
     parser.add_argument("--checkout", type=Path, required=True, help="repo_path passed to the SDK")
     parser.add_argument("--report", action="append", default=[], help="Markdown report path (repeatable)")
     parser.add_argument("--bundle", type=Path, required=True, help="external bundle root (environment_bundle/)")

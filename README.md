@@ -22,6 +22,9 @@ Standalone PoC 的 Python SDK 参数、重试层级和本例 runner 的透传关
 `--llm-header 'NAME=VALUE'`，并推荐用 `{env:VAR}` 引用环境变量中的密钥。该能力需要本仓库
 `resources/` 中当前版本的 BrainAFK wheel。
 
+`--llm-header` 会透传到 `LLMConfig.headers`，再由 SDK 写入 OpenCode 的 provider headers 或
+xiaoO 的 `[llm.request_header_env]`；`{env:VAR}` 读取启动 runner 的进程环境。
+
 任务运行期间可以用 `scripts/inspect-poc-progress.py` 查看 OpenCode 对话进度：
 
 ```bash

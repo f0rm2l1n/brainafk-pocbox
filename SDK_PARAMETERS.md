@@ -96,6 +96,34 @@ LLMConfig(
 - `x-engine-task-id` / `x-engine-task-type` 由 SDK 内置管理，禁止在 `headers` 中覆盖。
 - xiaoO 还要求 headers 对应的 provider 是 OpenAI-compatible，并拒绝 `Authorization`、`Content-Type` 等保留头。
 
+透传链路：
+
+```text
+runner --llm-header
+  -> LLMConfig.headers
+  -> ScanProviderProfile.headers
+  -> OpenCode provider options.headers / xiaoO [llm.request_header_env]
+```
+
+runner 用法：
+
+```bash
+export CODEHUB_TOKEN='<customer-token>'
+../../scripts/run-poc-task.sh \
+  --checkout . \
+  --report reports/real-report.md \
+  --bundle environment_bundle \
+  --slots slots/slots.jsonl \
+  --root-dir /tmp/brainafk-poc-task \
+  --llm-provider opencode \
+  --llm-url "$LLM_URL" --llm-key "$LLM_KEY" --llm-model "$LLM_MODEL" \
+  --llm-header 'X-Codehub={env:CODEHUB_TOKEN}' \
+  --llm-header 'X-Tenant=tenant-a'
+```
+
+`--llm-header` 可重复，每个参数是 `NAME=VALUE`。`{env:VAR}` 读取启动 runner 的进程环境，
+不会自动读取某个 `.env` 文件；普通字符串也可以，但会以明文进入命令行历史。
+
 ## `PocEngineConfig`
 
 | 字段 | 默认值 | 作用 |
