@@ -33,7 +33,7 @@ npm_registry="${NPM_REGISTRY:-http://mirrors.tools.huawei.com/npm}"
 venv_dir="$repo_root/.venv"
 venv_python="$venv_dir/bin/python"
 opencode_prefix="$repo_root/.local/opencode"
-xiaoo_version=0.2.3
+xiaoo_version=0.3.0
 xiaoo_archive="$repo_root/resources/cli/xiaoo/linux-x86_64/xiaoo-v$xiaoo_version.xz"
 xiaoo_prefix="$repo_root/.local/xiaoo"
 xiaoo_bin="$xiaoo_prefix/bin/xiaoo"
@@ -108,7 +108,7 @@ fi
 
 if [ "$provider" = xiaoo ] || [ "$provider" = both ]; then
   printf '%s  %s\n' \
-    '95dabc92ed113aad925e4fe70907b8440d258d43b1e5e42d64e86d441d02d91e' \
+    '60ad1d0abbcb22151afe318ec7b7903a18112bb2e7a3f33b06800c14c98b5163' \
     "$xiaoo_archive" | sha256sum --check --strict - >/dev/null
   mkdir -p "$xiaoo_prefix/bin"
   xiaoo_tmp="$(mktemp "$xiaoo_prefix/bin/.xiaoo.XXXXXX")"
@@ -116,7 +116,7 @@ if [ "$provider" = xiaoo ] || [ "$provider" = both ]; then
   xz -dc "$xiaoo_archive" > "$xiaoo_tmp"
   chmod 0755 "$xiaoo_tmp"
   printf '%s  %s\n' \
-    '7ddf0cd84f5e7d87735bc437c03a5a6f9b064aa25003c3ffec5e0e60d65352fe' \
+    '65c98bba842978eb15a3ca09b0908f427e8e4e9c1f0e6f612949a2c1b884c9ef' \
     "$xiaoo_tmp" | sha256sum --check --strict - >/dev/null
   mv -f "$xiaoo_tmp" "$xiaoo_bin"
   trap - EXIT

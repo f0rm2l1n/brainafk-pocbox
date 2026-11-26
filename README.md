@@ -18,6 +18,10 @@
 
 Standalone PoC 的 Python SDK 参数、重试层级和本例 runner 的透传关系见[SDK 参数说明](SDK_PARAMETERS.md)。
 
+模型网关要求 `X-Codehub` 等额外请求头时，runner 支持可重复的
+`--llm-header 'NAME=VALUE'`，并推荐用 `{env:VAR}` 引用环境变量中的密钥。该能力需要本仓库
+`resources/` 中当前版本的 BrainAFK wheel。
+
 ```bash
 ./scripts/install.sh
 ```

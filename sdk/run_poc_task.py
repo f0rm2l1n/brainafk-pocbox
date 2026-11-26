@@ -15,6 +15,7 @@ Usage (see the example README for the shell wrapper):
         --slots /path/to/linux-kernel-misc-driver/slots/slots.jsonl \
         --llm-url https://llm.example.com/v1 \
         --llm-key sk-... --llm-provider opencode --llm-model model-name \
+        --llm-header 'X-Codehub={env:CODEHUB_TOKEN}' \
         --root-dir /data/brainafk/poc-task-example-01
 
 This mirrors how brainafk_scheduler starts a standalone PoC task: the SDK is
@@ -51,6 +52,16 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--llm-url", required=True)
     parser.add_argument("--llm-key", required=True)
     parser.add_argument("--llm-model", default="")
+    parser.add_argument(
+        "--llm-header",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help=(
+            "extra model request header (repeatable); use NAME={env:VAR} "
+            "to resolve the value from VAR in the SDK environment"
+        ),
+    )
     parser.add_argument("--max-poc-attempts", type=int, default=1)
     parser.add_argument("--engine-task-id", default=None)
     parser.add_argument("--poll-interval", type=float, default=5.0)
@@ -58,6 +69,21 @@ def _parse_args() -> argparse.Namespace:
     if not args.report:
         parser.error("at least one --report is required")
     return args
+
+
+def _parse_llm_headers(values: list[str]) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    seen: set[str] = set()
+    for item in values:
+        name, separator, value = item.partition("=")
+        name = name.strip()
+        if not separator or not name:
+            raise SystemExit(f"invalid --llm-header {item!r}; expected NAME=VALUE")
+        if name.casefold() in seen:
+            raise SystemExit(f"duplicate --llm-header: {name}")
+        seen.add(name.casefold())
+        headers[name] = value
+    return headers
 
 
 async def _run(args: argparse.Namespace) -> int:
@@ -83,6 +109,7 @@ async def _run(args: argparse.Namespace) -> int:
                 url=args.llm_url,
                 key=args.llm_key,
                 model=args.llm_model,
+                headers=_parse_llm_headers(args.llm_header),
             ),
             created_by="linux-kernel-misc-driver-example",
             engine_config=PocEngineConfig(

@@ -68,10 +68,33 @@ Standalone PoC API 固定使用完整 scan mode 和 PoC workflow；不接受通�
 | `url` | 必填 | 模型 API base URL。 |
 | `key` | 必填 | 模型 API key。 |
 | `model` | `""` | 模型名；空字符串时使用 provider 配置或 CLI 默认值。 |
+| `headers` | `{}` | 附加模型请求头，值为普通字符串或 `{env:VAR}` 引用；支持 `opencode` / `opencode2` / `xiaoo`。 |
 | `context_limit_tokens` | `None` | 模型上下文 token 上限。 |
 | `max_output_tokens` | `16384` | 模型输出 token 上限。 |
 
 若要覆盖 token 限制，`context_limit_tokens` 与 `max_output_tokens` 必须一起设置。API key 作为 Python 字符串传给 SDK；不要把密钥写入源码或提交到仓库。
+
+### 自定义模型请求头
+
+`headers` 用于访问要求额外 header 的模型网关。例如：
+
+```python
+LLMConfig(
+    provider="opencode",
+    url="https://llm.example.com/v1",
+    key=api_key,
+    model="model-name",
+    headers={
+        "X-Codehub": "{env:CODEHUB_TOKEN}",
+        "X-Tenant": "tenant-a",
+    },
+)
+```
+
+- `X-Codehub` 使用 `{env:CODEHUB_TOKEN}`，实际值从 SDK 进程环境读取，避免写进配置或命令行。
+- OpenCode 会把字面量写入生成的 provider 配置；xiaoO 统一写入 `[llm.request_header_env]`，字面量由 SDK 通过子进程环境变量传入。
+- `x-engine-task-id` / `x-engine-task-type` 由 SDK 内置管理，禁止在 `headers` 中覆盖。
+- xiaoO 还要求 headers 对应的 provider 是 OpenAI-compatible，并拒绝 `Authorization`、`Content-Type` 等保留头。
 
 ## `PocEngineConfig`
 
@@ -127,6 +150,7 @@ ScanEnvironmentInput(
 | `--concurrency` | `start_task(concurrency)`，同时也用作 `ScanEnvironmentInput.requested_count` |
 | `--bundle`、`--slots` | external `ScanEnvironmentInput` 的 bundle 与 slot inventory 路径 |
 | `--llm-provider`、`--llm-url`、`--llm-key`、`--llm-model` | `LLMConfig` |
+| `--llm-header NAME=VALUE` | `LLMConfig.headers`（可重复；`{env:VAR}` 从进程环境解析） |
 | `--max-poc-attempts` | `PocEngineConfig.max_poc_attempts` |
 | `--engine-task-id` | `start_task(engine_task_id)` |
 

@@ -25,7 +25,7 @@ npm --version
 docker compose version
 ```
 
-当前 BrainAFK wheel 要求 Python `>=3.12`，支持 `opencode` 和 `xiaoo` provider。OpenCode 使用 `opencode-ai@1.18.5`，与 `brainafk_scheduler` 的 SDK worker 配置一致。仓库同时提供官方 xiaoO `v0.2.3` Linux x86_64 CLI，这是当前 SDK 要求的最低兼容版本。
+当前 BrainAFK wheel 要求 Python `>=3.12`，支持 `opencode` 和 `xiaoo` provider。OpenCode 使用 `opencode-ai@1.18.5`，与 `brainafk_scheduler` 的 SDK worker 配置一致。仓库同时提供官方 xiaoO `v0.3.0` Linux x86_64 CLI；该版本支持模型请求头，满足 `--llm-header` 的运行要求。
 
 ## 安装 SDK 与 agent CLI
 
@@ -109,6 +109,29 @@ SLOT_ID=qemu-kasan-slot-1 ./scripts/smoke-test.sh
   --llm-key "$LLM_KEY" \
   --llm-model "$LLM_MODEL"
 ```
+
+如果模型网关要求额外请求头，用 `--llm-header` 传入（可重复）。推荐把实际密钥放在环境变量中，
+配置里只写 `{env:VAR}` 引用：
+
+```bash
+export CODEHUB_TOKEN='<customer-token>'
+../../scripts/run-poc-task.sh \
+  --checkout . \
+  --report reports/real-report.md \
+  --bundle environment_bundle \
+  --slots slots/slots.jsonl \
+  --concurrency 1 \
+  --root-dir /tmp/brainafk-poc-task-headers \
+  --llm-provider opencode \
+  --llm-url "$LLM_URL" \
+  --llm-key "$LLM_KEY" \
+  --llm-model "$LLM_MODEL" \
+  --llm-header 'X-Codehub={env:CODEHUB_TOKEN}'
+```
+
+`--llm-header` 对 `opencode` 和 `xiaoo` 都生效；xiaoO 的自定义请求头要求对应 provider 是
+OpenAI-compatible。内置的 `x-engine-task-id` / `x-engine-task-type` 由 SDK 自动发送，
+不能通过 `--llm-header` 覆盖。
 
 `run-poc-task.sh` 自动使用 `.venv/bin/python`，并按 `--llm-provider` 检查对应 CLI。执行器根据 `slots/slots.jsonl` 租用 slot；该文件由 setup 生成，不需要手工编写。
 
