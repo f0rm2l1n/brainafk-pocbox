@@ -164,6 +164,35 @@ export CODEHUB_TOKEN='<customer-token>'
 OpenAI-compatible。内置的 `x-engine-task-id` / `x-engine-task-type` 由 SDK 自动发送，
 不能通过 `--llm-header` 覆盖。
 
+## 查看 Agent 进度
+
+任务启动后，runner 会打印一条 `inspect:` 命令。也可以另开终端手动查看：
+
+```bash
+python3 scripts/inspect-poc-progress.py \
+  --root-dir /tmp/brainafk-poc-task \
+  --watch
+```
+
+它会自动定位当前任务的 OpenCode SQLite 库（通常在
+`/tmp/brainafk-poc-tools-*/opencode/.local/share/opencode/opencode.db`），显示：
+
+- session、token 计数
+- 最近的 reasoning / text / tool 事件
+- tool 名称、状态和输入摘要
+- step 完成情况
+
+任务结束后临时 OpenCode home 会被清理，此时脚本会自动回退到 SDK 持久化的
+`agent_logs/<phase>/*.jsonl`，仍可回看完整对话。需要保留运行中的原始 DB 时：
+
+```bash
+python3 scripts/inspect-poc-progress.py \
+  --root-dir /tmp/brainafk-poc-task \
+  --snapshot /tmp/poc-opencode.db
+```
+
+之后可以用 `--db /tmp/poc-opencode.db` 查看快照。脚本只读，不会修改任务状态。
+
 `run-poc-task.sh` 自动使用 `.venv/bin/python`，并按 `--llm-provider` 检查对应 CLI。执行器根据 `slots/slots.jsonl` 租用 slot；该文件由 setup 生成，不需要手工编写。
 
 停止示例环境：

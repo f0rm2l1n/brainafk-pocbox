@@ -107,6 +107,17 @@ export CODEHUB_TOKEN='<customer-token>'
 
 `{env:VAR}` 会在 SDK 进程环境里解析；也可以直接传字面量，但不建议把密钥放进命令行历史。
 
+任务运行期间可以另开终端查看 OpenCode 对话进度：
+
+```bash
+python3 ../../scripts/inspect-poc-progress.py \
+  --root-dir /tmp/brainafk-poc-task-opencode \
+  --watch
+```
+
+任务结束后该脚本会自动改用 SDK 的 `agent_logs/`；需要保留原始 OpenCode DB 时加
+`--snapshot /tmp/poc-opencode.db`。
+
 `concurrency` 是同时申请的 slot 数，上限为 inventory 中可用的 slot 数。SDK 负责租约和 task
 生命周期；Agent 只使用 `$BRAINAFK_ENV_SLOT_JSON` 指定的 slot。结果由 SDK 导出到 task workspace。
 

@@ -126,6 +126,11 @@ async def _run(args: argparse.Namespace) -> int:
         if not started.accepted:
             raise SystemExit(f"start_task rejected: {started.error_message}")
         print(f"task_id={started.task_id} reports={started.report_count}")
+        inspect_script = Path(__file__).resolve().parent.parent / "scripts" / "inspect-poc-progress.py"
+        print(
+            "inspect: "
+            f"python3 {inspect_script} --root-dir {args.root_dir.resolve()} --watch"
+        )
 
         while True:
             status = await engine.get_status()

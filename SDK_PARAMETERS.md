@@ -159,3 +159,16 @@ runner 为保持示例简单，固定 `engine_type`、`created_by`、`scheduler_
 需要特别区分默认值：SDK 的 `PocEngineConfig.max_poc_attempts` 默认是 `5`，而本例 runner 的 `--max-poc-attempts` 默认是 `1`。runner 显式传入这个值，因此通过 runner 启动时实际使用 `1`。
 
 runner 的 `--poll-interval` 只控制本地轮询间隔，不是 SDK task 超时配置。runner 目前只开放 `opencode` 和 `xiaoo`；wheel 的 provider 类型还包括 `claude` 和 `codex`，但使用它们还需要相应 CLI 和运行环境配置。
+
+## 查看 Agent 对话进度
+
+runner 启动后会打印一条 `inspect:` 命令。也可以手动运行：
+
+```bash
+python3 scripts/inspect-poc-progress.py --root-dir /tmp/brainafk-poc-task --watch
+```
+
+脚本会从正在运行的 `opencode run` 进程或 `brainafk-poc-tools-*` 临时目录定位 OpenCode
+`opencode.db`，显示 session token、reasoning/text/tool 事件和 step 状态。任务结束后临时 DB 会被
+清理，脚本会自动回退到 `agent_logs/<phase>/*.jsonl`；需要保留原始 DB 时使用
+`--snapshot /tmp/poc-opencode.db`，之后通过 `--db` 查看快照。
