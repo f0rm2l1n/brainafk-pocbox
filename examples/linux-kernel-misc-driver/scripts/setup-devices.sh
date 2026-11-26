@@ -67,6 +67,10 @@ fi
 docker compose -f "$repo_root/compose.yaml" down
 mkdir -p "$ssh_dir" "$host_key_dir" "$bundle_ssh_dir" "$repo_root/artifacts/slots" \
   "$repo_root/artifacts/evidence" "$repo_root/slots" "$shared_runtime_dir" "$shared_payloads_dir"
+# Previous runs mark the recovery archive/manifest read-only. Remove them so
+# setup can be re-run without a manual chmod.
+rm -f "$shared_dir/recovery-assets.tar.xz" "$shared_dir/recovery-assets.sha256" \
+  "$shared_dir/ASSET_SHA256SUMS"
 
 xz -dc "$repo_root/runtime/Image.xz" > "$shared_runtime_dir/Image.tmp"
 xz -dc "$repo_root/runtime/rootfs.cpio.xz" > "$shared_runtime_dir/rootfs.cpio.tmp"
