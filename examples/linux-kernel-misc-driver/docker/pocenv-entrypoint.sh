@@ -4,7 +4,7 @@ set -euo pipefail
 uid="${POCENV_UID:-1000}"
 gid="${POCENV_GID:-1000}"
 [[ "$uid" =~ ^[1-9][0-9]*$ && "$gid" =~ ^[1-9][0-9]*$ ]] || {
-  echo "POCENV_UID and POCENV_GID must be positive integers" >&2
+  echo "POCENV_UID and POCENV_GID must be non-zero; setup-devices.sh maps a root host to 1000 automatically" >&2
   exit 2
 }
 current_gid="$(id -g pocenv)"

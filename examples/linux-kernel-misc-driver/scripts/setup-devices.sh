@@ -25,15 +25,42 @@ apt_mirror="${DEBIAN_APT_MIRROR:-}"
 apt_security_mirror="${DEBIAN_SECURITY_APT_MIRROR:-}"
 
 if [ -z "$public_host" ]; then
-  cat >&2 <<'MSG'
-missing required POCENV_PUBLIC_HOST
-example: POCENV_PUBLIC_HOST=192.168.1.50 ./scripts/setup-devices.sh
-Use an IP or DNS name reachable by the BrainAFK executor (or "localhost" when
-the SDK runs on this same host).
+  if [ "$bind_host" = "0.0.0.0" ] || [ -z "$bind_host" ] || [ "$bind_host" = "127.0.0.1" ]; then
+    public_host=127.0.0.1
+  else
+    public_host="$bind_host"
+  fi
+  cat >&2 <<MSG
+note: POCENV_PUBLIC_HOST is not set; using $public_host.
+      This works when the SDK runs on this same Docker host. If the SDK runs
+      in another container or machine, set POCENV_PUBLIC_HOST to an address
+      that machine can reach.
 MSG
-  exit 2
 fi
 [[ "$public_port" =~ ^[1-9][0-9]*$ ]] && [ "$public_port" -lt 65536 ] || { echo "POCENV_PUBLIC_PORT must be 1..65535" >&2; exit 2; }
+
+host_uid="$(id -u)"
+host_gid="$(id -g)"
+if [ "$host_uid" -eq 0 ]; then
+  # The SSH container always runs as the non-root 'pocenv' user. Map root
+  # hosts to 1000 so the bind-mounted slot tree is writable inside the
+  # container; chown the generated slot files below.
+  export POCENV_UID="${POCENV_UID:-1000}"
+  export POCENV_GID="${POCENV_GID:-1000}"
+  if [ "$POCENV_UID" -eq 0 ] || [ "$POCENV_GID" -eq 0 ]; then
+    echo "POCENV_UID/POCENV_GID cannot be 0; using 1000/1000" >&2
+    export POCENV_UID=1000
+    export POCENV_GID=1000
+  fi
+  echo "note: running as root; slot files use POCENV_UID=$POCENV_UID POCENV_GID=$POCENV_GID" >&2
+else
+  export POCENV_UID="${POCENV_UID:-$host_uid}"
+  export POCENV_GID="${POCENV_GID:-$host_gid}"
+fi
+[[ "$POCENV_UID" =~ ^[1-9][0-9]*$ && "$POCENV_GID" =~ ^[1-9][0-9]*$ ]] || {
+  echo "POCENV_UID and POCENV_GID must be positive integers" >&2
+  exit 2
+}
 
 "$script_dir/check-deps.sh" >/dev/null
 "$script_dir/verify-artifacts.sh" >/dev/null
@@ -80,8 +107,10 @@ for slot_number in 1 2; do
   (cd "$slot_dir" && sha256sum --check --strict "$shared_dir/recovery-assets.sha256")
 done
 
-export POCENV_UID="${POCENV_UID:-$(id -u)}"
-export POCENV_GID="${POCENV_GID:-$(id -g)}"
+if [ "$host_uid" -eq 0 ]; then
+  chown -R "$POCENV_UID:$POCENV_GID" "$repo_root/artifacts/slots"
+fi
+
 export POCENV_PUBLIC_PORT="$public_port"
 export POCENV_BIND_HOST="$bind_host"
 export DEBIAN_APT_MIRROR="${DEBIAN_APT_MIRROR:-$apt_mirror}"

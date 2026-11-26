@@ -23,13 +23,28 @@ PoC 为静态 ARM64 ELF，在 QEMU guest 中调用 misc ioctl，再通过完整�
 
 ```bash
 ./scripts/check-deps.sh
-POCENV_PUBLIC_HOST=<BrainAFK可访问的IP或DNS> \
-DEBIAN_APT_MIRROR=http://<内网-debian-源>/debian \
-DEBIAN_SECURITY_APT_MIRROR=http://<内网-debian-security-源>/debian-security \
 ./scripts/setup-devices.sh
 ./scripts/validate-example.sh
 SLOT_ID=qemu-kasan-slot-1 ./scripts/smoke-test.sh
 ```
+
+`setup-devices.sh` 默认把 `POCENV_PUBLIC_HOST` 设为 `127.0.0.1`，适用于 SDK 与 Docker 主机在
+同一台机器的情况。只有 SDK/agent 运行在另一台机器或另一个容器时，才需要：
+
+```bash
+POCENV_PUBLIC_HOST=<SDK执行主机可访问的IP或DNS> ./scripts/setup-devices.sh
+```
+
+内部 apt 源通过 build 参数传入：
+
+```bash
+DEBIAN_APT_MIRROR=http://<内网-debian-源>/debian \
+DEBIAN_SECURITY_APT_MIRROR=http://<内网-debian-security-源>/debian-security \
+./scripts/setup-devices.sh
+```
+
+以 root 运行 setup 时，脚本会自动把容器内 `pocenv` 映射到 UID/GID `1000` 并 `chown`
+`artifacts/slots`，无需手动设置 `POCENV_UID`/`POCENV_GID`。
 
 setup 会生成 `slots/slots.jsonl`、SSH 凭据和恢复包。新主机上必须重新运行 setup，使 slot inventory
 中的 SSH 地址和凭据与新部署一致。`smoke-test.sh` 使用仓库内测试 fixture

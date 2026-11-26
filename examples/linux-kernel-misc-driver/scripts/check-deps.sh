@@ -32,6 +32,7 @@ fi
 echo 'dependency-check=ok'
 echo 'docker-compose=ok'
 echo "validation_extras=$validation_extras"
-echo "public_host_required=yes"
+echo 'public_host_default=127.0.0.1'
 [ -z "$candidate_hosts" ] || echo "candidate_public_hosts=$candidate_hosts"
-echo 'setup_devices=POCENV_PUBLIC_HOST=<executor-reachable-ip-or-dns> ./scripts/setup-devices.sh'
+echo 'setup_devices=./scripts/setup-devices.sh'
+echo 'remote_sdk=POCENV_PUBLIC_HOST=<executor-reachable-ip-or-dns> ./scripts/setup-devices.sh'

@@ -27,3 +27,8 @@ Standalone PoC 的 Python SDK 参数、重试层级和本例 runner 的透传关
 ```
 
 Linux misc driver bundle 只包含 `compile-poc`、`run-poc`、`debug-poc` 三个 handbook。详见[环境指南](examples/linux-kernel-misc-driver/environment_bundle/docs/ENVIRONMENT_GUIDE.md)。
+
+环境准备的两个常见默认值：
+
+- SDK 与 Docker 主机同机时，`POCENV_PUBLIC_HOST` 直接使用默认的 `127.0.0.1`；只有 SDK 在另一台机器/容器时才需要覆盖。
+- 以 root 运行 setup 时，脚本会自动把容器内的 `pocenv` 映射到 UID/GID `1000`，无需手动处理。

@@ -56,15 +56,33 @@ NPM_REGISTRY=http://<内网-npm-源>/ \
 docker load -i resources/base-images/debian-bookworm-slim-amd64.tar
 ```
 
-然后进入示例目录。`POCENV_PUBLIC_HOST` 必须是 SDK 执行主机可以连接到的本机 IP 或 DNS。内部 apt 源通过 build 参数传给 Dockerfile：
+然后进入示例目录。SDK 与 Docker 主机在同一台机器时（最常见），直接运行：
 
 ```bash
 cd examples/linux-kernel-misc-driver
-POCENV_PUBLIC_HOST=<SDK执行主机可访问的IP或DNS> \
+./scripts/setup-devices.sh
+```
+
+setup 默认把 `POCENV_PUBLIC_HOST` 设为 `127.0.0.1`；这个值只用于写入
+`slots/slots.jsonl` 的 SSH endpoint，不是模型 URL。只有 SDK/agent 运行在另一台机器或另一个
+容器里时，才需要改成那台机器能访问的 Docker 主机 IP 或 DNS：
+
+```bash
+POCENV_PUBLIC_HOST=<SDK执行主机可访问的IP或DNS> ./scripts/setup-devices.sh
+```
+
+Docker 发布端口默认监听 `0.0.0.0`；如果只允许本机访问，可显式设置
+`POCENV_BIND_HOST=127.0.0.1`。内部 apt 源通过 build 参数传给 Dockerfile：
+
+```bash
 DEBIAN_APT_MIRROR=http://<内网-debian-源>/debian \
 DEBIAN_SECURITY_APT_MIRROR=http://<内网-debian-security-源>/debian-security \
 ./scripts/setup-devices.sh
 ```
+
+如果以 root 运行 setup，脚本会把容器内 `pocenv` 用户映射到 UID/GID `1000`，并自动
+`chown` 生成的 `artifacts/slots`，不需要手动设置 `POCENV_UID`/`POCENV_GID`。SDK 也使用同一
+用户运行即可。
 
 如果同一个 Debian 源同时提供 updates 和 security suite，`DEBIAN_SECURITY_APT_MIRROR` 可与 `DEBIAN_APT_MIRROR` 相同。setup 会启动 SSH 主机容器、创建两个 QEMU slot，并生成 `slots/slots.jsonl`、SSH 凭据和恢复包。每次在新主机部署都应重新运行 setup，以生成匹配该 SSH endpoint 的 inventory 和凭据。
 
@@ -77,6 +95,19 @@ SLOT_ID=qemu-kasan-slot-1 ./scripts/smoke-test.sh
 ```
 
 ## 运行 PoC task
+
+### URL 怎么选
+
+| 变量 | 作用 | 默认/建议 |
+| --- | --- | --- |
+| `POCENV_PUBLIC_HOST` | 写入 `slots/slots.jsonl` 的 SSH 地址，Agent 通过它连 Docker 主机 | SDK 与 Docker 主机同机时用默认 `127.0.0.1`；跨机才需要改 |
+| `POCENV_BIND_HOST` | Docker 发布 SSH 端口的 bind 地址 | 默认 `0.0.0.0`；仅本机可设 `127.0.0.1` |
+| `LLM_URL` | 模型网关 base URL | SDK 和网关同机时可用 `http://127.0.0.1:<port>/v1`；没有内置默认，必须显式设置 |
+| `LLM_KEY` / `LLM_MODEL` | 模型鉴权和模型名 | 按网关提供 |
+
+`POCENV_PUBLIC_HOST` 和 `LLM_URL` 是两件事：前者是 Agent 访问 QEMU slot 的 SSH 入口，后者是
+Agent 访问模型网关的地址。两者都在同一台机器时都可以用 `127.0.0.1`；跨机器时分别改成目标
+机器能访问的地址。
 
 在示例目录运行 SDK。先设置 `LLM_URL`、`LLM_KEY` 和 `LLM_MODEL` 为可用配置。使用 OpenCode：
 
