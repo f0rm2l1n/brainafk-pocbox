@@ -15,7 +15,7 @@
 | [`examples/civetweb-shared-lib/`](../examples/civetweb-shared-lib/README.md) | 本机多目录 slot（无 Docker / QEMU） | **入门首选（OSS-Fuzz 真实项目）**：CivetWeb v1.16 `.so` 库、WebSocket 堆溢出 | ASan 检测、支持对 `src/civetweb.c` **源码插桩重编**（`compile-lib`）、`compile-poc`、`run-poc`、`debug-poc` |
 | [`examples/linux-kernel-misc-driver/`](../examples/linux-kernel-misc-driver/README.md) | Docker SSH + ARM64 QEMU guest slot | **进阶内核场景**：Linux 内核驱动、嵌入式固件、需内核态隔离 | KASAN 内核诊断、静态 ARM64 PoC 交叉编译、**out-of-tree `.ko` 插桩重编与注入**（不把内核源码放进 Git） |
 
-> 建议首次接触时，先阅读 [从一份产品源码到可并发的 PoC 与修复环境](PRODUCT_TO_RUNTIME_STORY.md)，再跑通 `examples/civetweb-shared-lib/` 的 `./scripts/setup-slots.sh`、`./scripts/validate-example.sh` 和 `./scripts/smoke-test.sh`，理解 `bundle + slots.jsonl` 契约后再对照自身环境改造。
+> 建议首次接触时，先阅读 [从一份产品源码到可并发的 PoC 与修复环境](PRODUCT_TO_RUNTIME_STORY.md)（内附实操录屏 [env-to-poc.mp4](assets/env-to-poc.mp4)），再跑通 `examples/civetweb-shared-lib/` 的 `./scripts/setup-slots.sh`、`./scripts/validate-example.sh` 和 `./scripts/smoke-test.sh`，理解 `bundle + slots.jsonl` 契约后再对照自身环境改造。
 
 ---
 

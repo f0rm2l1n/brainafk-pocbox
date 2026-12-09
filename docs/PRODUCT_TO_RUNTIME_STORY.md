@@ -95,7 +95,7 @@ cd examples/civetweb-shared-lib
 
 ## 第 5 幕：实战怎么操作？“人 + AI 对话式搭建 → 一键转化”标准路径
 
-如果你不想从零手写 `bundle.yaml` 和各类脚本，最顺滑的做法是**先用对话把单机环境跑通，再用 `env-to-zhongjing-poc` 转化成并发环境**：
+如果你不想从零手写 `bundle.yaml` 和各类脚本，最顺滑的做法是**先用对话把单机环境跑通，再用 `env-to-zhongjing-poc` 转化成并发环境**（完整实操录屏见 [env-to-poc.mp4](assets/env-to-poc.mp4)）：
 
 1. **初始化认知（`/init`）**：让 AI Agent 扫描产品源码，生成 `AGENTS.md`。
 2. **确认可构建性**：`查看目前源码仓库，是否可以在当前 Linux 环境下完成构建？`
