@@ -13,7 +13,7 @@
 | 示例 | 隔离形态 | 适用场景 | 核心能力 |
 |---|---|---|---|
 | [`examples/civetweb-shared-lib/`](../examples/civetweb-shared-lib/README.md) | 本机多目录 slot（无 Docker / QEMU） | **入门首选（OSS-Fuzz 真实项目）**：CivetWeb v1.16 `.so` 库、WebSocket 堆溢出 | ASan 检测、支持对 `src/civetweb.c` **源码插桩重编**（`compile-lib`）、`compile-poc`、`run-poc`、`debug-poc` |
-| [`examples/linux-kernel-misc-driver/`](../examples/linux-kernel-misc-driver/README.md) | Docker SSH + ARM64 QEMU guest slot | **进阶内核场景**：Linux 内核驱动、嵌入式固件、需内核态隔离 | KASAN 内核诊断、静态 ARM64 PoC 交叉编译、**out-of-tree `.ko` 插桩重编与注入**（不把内核源码放进 Git） |
+| [`examples/openeuler-urma-umdk-qemu/`](../examples/openeuler-urma-umdk-qemu/README.md) | 本地多槽 ARM64 KASAN QEMU（共享同一套 `slots.jsonl`，支持双 Bundle 视角） | **进阶混合场景**：openEuler OLK-6.6 URMA 内核 + UMDK 用户态/`ums.ko` | KASAN 内核诊断、静态 ARM64 PoC、基于 `olk_urma_kmod_sdk` 重编插桩 `.ko`、`urma-kernel` 与 `umdk-overlay` 双视角 Bundle |
 
 > 建议首次接触时，先阅读 [从一份产品源码到可并发的 PoC 与修复环境](PRODUCT_TO_RUNTIME_STORY.md)（内附实操录屏 [env-to-poc.mp4](assets/env-to-poc.mp4)），再跑通 `examples/civetweb-shared-lib/` 的 `./scripts/setup-slots.sh`、`./scripts/validate-example.sh` 和 `./scripts/smoke-test.sh`，理解 `bundle + slots.jsonl` 契约后再对照自身环境改造。
 
@@ -99,7 +99,7 @@ framework:
   - YAML frontmatter 只允许 `name`、`description`、`license`、`allowed-tools`、`metadata`；
   - `description` 不能包含 `<` 或 `>`，不能以 `[TODO:` 开头，建议控制在 **500 字符以内**（平台拼接限制说明后总长不得超过 1024 字符，超长会被静默跳过）。
 - **如果需要支持 Agent 对目标代码插桩**：
-  - 在每个 slot 的 `work_dir` 下维护一份可写源码副本（如 `work_dir/src/`），并提供单独的构建 handbook（参考 `civetweb-shared-lib/environment_bundle/handbooks/compile-lib/` 或 `linux-kernel-misc-driver/environment_bundle/handbooks/compile-module/`）；
+  - 在每个 slot 的 `work_dir` 下维护一份可写源码副本（如 `work_dir/src/`），并提供单独的构建 handbook（参考 `civetweb-shared-lib/environment_bundle/handbooks/compile-lib/` 或 `openeuler-urma-umdk-qemu/bundles/umdk-overlay/handbooks/compile-module/`）；
   - 每次 `cleanup_on_release` 时从只读恢复基线重建 `work_dir/src/` 与目标产物，保证不会污染仓库 checkout 和其他 slot。
 
 ### 第 5 步：校验、模拟健康检查并端到端运行

@@ -1,0 +1,13 @@
+schema_version: brainafk.external_environment_bundle.v2
+name: openeuler-umdk-overlay
+display_name: openEuler 6.6 ARM64 KASAN UMDK Overlay Bundle
+
+documents:
+  guide:
+    - docs/ENVIRONMENT_GUIDE.md
+
+framework:
+  hooks:
+    activate_on_lease: scripts/activate-on-lease.sh
+    healthcheck_on_lease: scripts/healthcheck-on-lease.sh
+    cleanup_on_release: scripts/cleanup-slot.sh

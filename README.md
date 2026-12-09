@@ -14,9 +14,10 @@
   1. **入门示例（OSS-Fuzz 用户态 `.so` 库：`CivetWeb`）**：[`examples/civetweb-shared-lib/`](examples/civetweb-shared-lib/README.md)
      - 基于真实 OSS-Fuzz C 项目 CivetWeb v1.16（`libcivetweb.so`），无需 Docker / QEMU，在本机用两个隔离目录 slot 演示 `bundle + slots.jsonl`。
      - 启用 ASan，支持 Agent 修改/插桩 `src/civetweb.c` 重编 `libcivetweb.so`（`compile-lib`）、编译 PoC（`compile-poc`）、运行（`run-poc`）与日志诊断（`debug-poc`）。
-  2. **进阶示例（Linux ARM64 内核模块）**：[`examples/linux-kernel-misc-driver/`](examples/linux-kernel-misc-driver/README.md)
-     - 一台 Docker SSH 主机容器承载两个独立 ARM64 QEMU guest（KASAN 启用）。
-     - 支持静态 ARM64 PoC 交叉编译（`compile-poc`）以及**内核模块 `.ko` 插桩重编与注入**（`compile-module`，通过 `scripts/prepare-kbuild.sh` 按需拉取/准备内核 kbuild 头文件，不将完整内核源码放入 Git）。
+  2. **进阶示例（openEuler 6.6 URMA + UMDK 混合环境）**：[`examples/openeuler-urma-umdk-qemu/`](examples/openeuler-urma-umdk-qemu/README.md)
+     - 整合 openEuler OLK-6.6 ARM64 KASAN 内核（URMA 模块 + `urma_sim.ko`）与 UMDK 用户态/内核态 overlay（`ums.ko`）。
+     - 同一套底层双槽 QEMU 池（`slots/slots.jsonl`）挂接两套视角不同的 `environment_bundle`：[`bundles/urma-kernel/`](examples/openeuler-urma-umdk-qemu/bundles/urma-kernel/docs/ENVIRONMENT_GUIDE.md)（内核态 URMA 视角）与 [`bundles/umdk-overlay/`](examples/openeuler-urma-umdk-qemu/bundles/umdk-overlay/docs/ENVIRONMENT_GUIDE.md)（UMDK 用户态 + `ums.ko` 视角）。
+     - 支持基于 `olk_urma_kmod_sdk` 重编/插桩 `.ko` 模块（`compile-module`），以及通过 `./scripts/build-from-source.sh` 拉取最新 openEuler `OLK-6.6` 与 `UMDK` 源码构建，不将大体积内核源码放进 Git。
 
 ## 准备与运行
 

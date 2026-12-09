@@ -114,4 +114,4 @@ cd examples/civetweb-shared-lib
 ## 延伸阅读
 
 - 想照着步骤把自己的项目改造成 Bundle + Slots：[如何制作和转化 BrainAFK PoC 环境](ENV_CONVERSION_GUIDE.md)
-- 想看更复杂的内核驱动如何做到“不把内核源码放进 Git，同时支持 `.ko` 插桩重编”：[`examples/linux-kernel-misc-driver/`](../examples/linux-kernel-misc-driver/README.md)
+- 想看更复杂的内核/混合环境如何做到“不把内核与 UMDK 源码放进 Git，同时支持 `.ko` 插桩重编与双视角 Bundle”：[`examples/openeuler-urma-umdk-qemu/`](../examples/openeuler-urma-umdk-qemu/README.md)
