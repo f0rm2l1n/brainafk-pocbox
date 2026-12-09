@@ -6,6 +6,7 @@
 
 - **设计理念与演进故事**：[从一份产品源码到可并发的 PoC 与修复环境（以 `civetweb-shared-lib` 为例）](docs/PRODUCT_TO_RUNTIME_STORY.md)
 - **环境制作与转化教程**：[如何制作和转化 BrainAFK PoC 环境](docs/ENV_CONVERSION_GUIDE.md)
+- **依赖与内网源清单**：[各示例依赖与镜像源配置清单](docs/DEPENDENCIES.md)
 - **配套 Skills**：[`skills/`](skills/)
   - [`skills/env-to-zhongjing-poc/`](skills/env-to-zhongjing-poc/SKILL.md)：把已有手工验证环境转化为 `environment_bundle` + `slots.jsonl`（附带契约校验器 `validate_deliverables.py`）
   - [`skills/env-to-whitebox-poc/`](skills/env-to-whitebox-poc/SKILL.md)：整理白盒 PoC 表单与隔离工作区
