@@ -4,6 +4,13 @@
 
 > 仓库定位：本仓库只维护可复用、可并发的 **runtime / 构建环境与案例模板**，不包含具体业务问题单或漏洞 PoC。
 
+## 构建故事与演示视频
+
+如果你是第一次把平时研发编译的产品源码接入 BrainAFK，建议先看这一篇演进故事与实操录屏：
+
+- **构建演进故事**：[从一份产品源码到可并发的 PoC 与修复环境（以 `civetweb-shared-lib` 为例）](docs/PRODUCT_TO_RUNTIME_STORY.md) — 讲清楚“只给运行时（Runtime-Only）”与“运行时 + 构建能力（Runtime + Build）”的本质差异，以及如何从一份源码拆出只读基线、多槽并发隔离和标准化入口，同时支撑高质量 PoC 与动态修复闭环。
+- **实操演示视频**：[env-to-poc.mp4](docs/assets/env-to-poc.mp4) — 演示针对一份产品源码，如何加载仓库内 [`skills/`](skills/) 自动产出一套完整的 `environment_bundle` + `slots.jsonl`。
+
 ## 目录总览
 
 - **设计理念与演进故事**：[从一份产品源码到可并发的 PoC 与修复环境（以 `civetweb-shared-lib` 为例）](docs/PRODUCT_TO_RUNTIME_STORY.md)
