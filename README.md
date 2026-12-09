@@ -1,24 +1,27 @@
-# BrainAFK Standalone PoC SDK Example
+# BrainAFK PocBox（External Environments）
 
-本仓库演示如何制作、转化并运行 **BrainAFK Standalone PoC** 所需的外部环境（`environment_bundle` + `slots.jsonl`），并提供从入门到进阶的可运行示例、环境转化文档以及配套 Agent Skills。
+本仓库用于集中维护 **BrainAFK Standalone PoC** 各类目标的外部运行时环境（`environment_bundle` + `slots.jsonl`），覆盖从用户态共享库到内核/混合仿真环境的制作、构建、插桩与并发验证能力，并配套环境转化文档、Agent Skills 以及内网依赖清单。
+
+> 仓库定位：本仓库只维护可复用、可并发的 **runtime / 构建环境与案例模板**，不包含具体业务问题单或漏洞 PoC。
 
 ## 目录总览
 
 - **设计理念与演进故事**：[从一份产品源码到可并发的 PoC 与修复环境（以 `civetweb-shared-lib` 为例）](docs/PRODUCT_TO_RUNTIME_STORY.md)
 - **环境制作与转化教程**：[如何制作和转化 BrainAFK PoC 环境](docs/ENV_CONVERSION_GUIDE.md)
-- **依赖与内网源清单**：[各示例依赖与镜像源配置清单](docs/DEPENDENCIES.md)
+- **依赖与内网源清单**：[各环境依赖与镜像源配置清单](docs/DEPENDENCIES.md)
 - **配套 Skills**：[`skills/`](skills/)
   - [`skills/env-to-zhongjing-poc/`](skills/env-to-zhongjing-poc/SKILL.md)：把已有手工验证环境转化为 `environment_bundle` + `slots.jsonl`（附带契约校验器 `validate_deliverables.py`）
   - [`skills/env-to-whitebox-poc/`](skills/env-to-whitebox-poc/SKILL.md)：整理白盒 PoC 表单与隔离工作区
   - [`skills/zhongjing-versus-whitebox/`](skills/zhongjing-versus-whitebox/SKILL.md)：在白盒 PoC 与 Zhongjing `bundle + slots` 之间互相迁移
-- **可运行示例**：
-  1. **入门示例（OSS-Fuzz 用户态 `.so` 库：`CivetWeb`）**：[`examples/civetweb-shared-lib/`](examples/civetweb-shared-lib/README.md)
-     - 基于真实 OSS-Fuzz C 项目 CivetWeb v1.16（`libcivetweb.so`），无需 Docker / QEMU，在本机用两个隔离目录 slot 演示 `bundle + slots.jsonl`。
-     - 启用 ASan，支持 Agent 修改/插桩 `src/civetweb.c` 重编 `libcivetweb.so`（`compile-lib`）、编译 PoC（`compile-poc`）、运行（`run-poc`）与日志诊断（`debug-poc`）。
-  2. **进阶示例（openEuler 6.6 URMA + UMDK 混合环境）**：[`examples/openeuler-urma-umdk-qemu/`](examples/openeuler-urma-umdk-qemu/README.md)
-     - 整合 openEuler OLK-6.6 ARM64 KASAN 内核（URMA 模块 + `urma_sim.ko`）与 UMDK 用户态/内核态 overlay（`ums.ko`）。
-     - 同一套底层双槽 QEMU 池（`slots/slots.jsonl`）挂接两套视角不同的 `environment_bundle`：[`bundles/urma-kernel/`](examples/openeuler-urma-umdk-qemu/bundles/urma-kernel/docs/ENVIRONMENT_GUIDE.md)（内核态 URMA 视角）与 [`bundles/umdk-overlay/`](examples/openeuler-urma-umdk-qemu/bundles/umdk-overlay/docs/ENVIRONMENT_GUIDE.md)（UMDK 用户态 + `ums.ko` 视角）。
-     - 支持基于 `olk_urma_kmod_sdk` 重编/插桩 `.ko` 模块（`compile-module`），以及通过 `./scripts/build-from-source.sh` 拉取最新 openEuler `OLK-6.6` 与 `UMDK` 源码构建，不将大体积内核源码放进 Git。
+
+## 已收录环境案例（`examples/`）
+
+后续新增的各目标环境案例均统一维护在 [`examples/`](examples/) 下：
+
+| 案例目录 | 目标类型 | 运行形态与并发隔离 | 构建 / 插桩能力 | 入口文档 |
+| --- | --- | --- | --- | --- |
+| [`examples/civetweb-shared-lib/`](examples/civetweb-shared-lib/) | OSS-Fuzz 用户态 `.so` 库（CivetWeb v1.16） | 本机双目录 Slot（无 Docker / QEMU） | ASan + `compile-lib` 重编 `libcivetweb.so` | [README](examples/civetweb-shared-lib/README.md) |
+| [`examples/openeuler-urma-umdk-qemu/`](examples/openeuler-urma-umdk-qemu/) | openEuler OLK-6.6 ARM64 KASAN 内核（URMA + `urma_sim.ko`）+ UMDK 混合环境（`ums.ko`） | 双槽 QEMU 池共享底座 + 双视角 Bundle（[`urma-kernel`](examples/openeuler-urma-umdk-qemu/bundles/urma-kernel/docs/ENVIRONMENT_GUIDE.md) / [`umdk-overlay`](examples/openeuler-urma-umdk-qemu/bundles/umdk-overlay/docs/ENVIRONMENT_GUIDE.md)） | `olk_urma_kmod_sdk` 重编 `.ko`（`compile-module`）+ `./scripts/build-from-source.sh` 拉取最新源码构建 | [README](examples/openeuler-urma-umdk-qemu/README.md) |
 
 ## 准备与运行
 
