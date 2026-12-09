@@ -93,6 +93,24 @@ cd examples/civetweb-shared-lib
 
 ---
 
+## 第 5 幕：实战怎么操作？“人 + AI 对话式搭建 → 一键转化”标准路径
+
+如果你不想从零手写 `bundle.yaml` 和各类脚本，最顺滑的做法是**先用对话把单机环境跑通，再用 `env-to-zhongjing-poc` 转化成并发环境**：
+
+1. **初始化认知（`/init`）**：让 AI Agent 扫描产品源码，生成 `AGENTS.md`。
+2. **确认可构建性**：`查看目前源码仓库，是否可以在当前 Linux 环境下完成构建？`
+3. **打通运行入口与 Sanitizer**：`仓库内有没有可运行的入口？能否启用 ASan / UBSan 等 sanitizer 跑通一次复现？`
+4. **沉淀为“对话式”说明书**：`把目前验证好的源码结构、构建参数、运行链路和预期信号整理成一份 RUNBOOK.md。`
+5. **加载 Skill 转化为并发环境**：
+   ```text
+   参考 @skills/env-to-zhongjing-poc/SKILL.md，把当前对话式环境转化成 2 个隔离并发、
+   每次使用后可清理恢复回干净基线的 BrainAFK external 环境（environment_bundle + slots.jsonl）。
+   ```
+6. **交付前验收**：确认两个 slot 互不冲突，Agent 在各自 slot 内都能独立修改源码、重编、运行测试并清理恢复。
+7. **后续迭代原则**：每次要增强环境能力（如新增工具链、新内核选项、新依赖），**先在真实环境/容器里把底层能力跑通，再同步更新 bundle 文档和 handbooks**。
+
+---
+
 ## 延伸阅读
 
 - 想照着步骤把自己的项目改造成 Bundle + Slots：[如何制作和转化 BrainAFK PoC 环境](ENV_CONVERSION_GUIDE.md)
