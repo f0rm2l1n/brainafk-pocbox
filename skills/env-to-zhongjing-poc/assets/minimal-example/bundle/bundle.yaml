@@ -1,0 +1,11 @@
+schema_version: brainafk.external_environment_bundle.v2
+name: minimal-local-example
+display_name: Minimal Local Example
+
+documents:
+  guide:
+    - docs/ENVIRONMENT_GUIDE.md
+
+framework:
+  hooks:
+    healthcheck_on_lease: scripts/healthcheck-on-lease.sh

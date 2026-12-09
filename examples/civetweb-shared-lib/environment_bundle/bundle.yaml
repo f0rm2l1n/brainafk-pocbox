@@ -1,0 +1,13 @@
+schema_version: brainafk.external_environment_bundle.v2
+name: civetweb-shared-lib
+display_name: CivetWeb v1.16 (OSS-Fuzz) Shared Library ASan Example
+
+documents:
+  guide:
+    - docs/ENVIRONMENT_GUIDE.md
+
+framework:
+  hooks:
+    activate_on_lease: scripts/activate-on-lease.sh
+    healthcheck_on_lease: scripts/healthcheck-on-lease.sh
+    cleanup_on_release: scripts/cleanup-slot.sh

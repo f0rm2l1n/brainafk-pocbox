@@ -25,9 +25,10 @@ KASAN；如日志出现 KASAN 报告，可查看其中的访问类型、大小�
 
 ## 执行顺序
 
-1. compile-poc 使用完整 AArch64 交叉工具链编译静态 ELF，并放入所选 slot 的 poc_in/。
-2. run-poc 启动该 slot 的 guest，guest 自动加载模块并运行 /poc。
-3. debug-poc 保存完整串口日志和摘要，按漏洞报告分析结果。
+1. `handbooks/compile-module/SKILL.md`：（可选）对 `src/vuln_misc.c` 插桩或修改后重编 ARM64 `vuln_misc.ko`，注入当前 slot 的 `mod_in/`。
+2. `handbooks/compile-poc/SKILL.md`：使用完整 AArch64 交叉工具链编译静态 ELF，并放入所选 slot 的 `poc_in/`。
+3. `handbooks/run-poc/SKILL.md`：启动该 slot 的 guest，guest 自动加载模块（若存在 `mod_in/vuln_misc.ko` 则优先覆盖加载）并运行 `/poc`。
+4. `handbooks/debug-poc/SKILL.md`：保存完整串口日志和摘要，按漏洞报告分析结果。
 
 对应 helper 位于 $BRAINAFK_ENV_BUNDLE_ROOT/handbooks/<skill>/scripts/；共享 SSH 函数位于
 $BRAINAFK_ENV_BUNDLE_ROOT/lib/ssh-common.sh。guest 是最小 BusyBox rootfs，没有共享库，PoC

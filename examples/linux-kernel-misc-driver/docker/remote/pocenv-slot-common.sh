@@ -13,6 +13,8 @@ pocenv_load_slot() {
   health_dir="$slot_dir/healthcheck"
   evidence_dir="$slot_dir/evidence"
   poc_in_dir="$slot_dir/poc_in"
+  mod_in_dir="$slot_dir/mod_in"
+  mod_src_dir="$slot_dir/mod_src"
   serial_log="$run_dir/qemu-serial.log"
   pid_file="$run_dir/qemu.pid"
   lock_file="$run_dir/qemu.lock"

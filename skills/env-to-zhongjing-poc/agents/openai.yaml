@@ -1,0 +1,4 @@
+interface:
+  display_name: "环境转 Zhongjing PoC 包"
+  short_description: "把手调试环境转换成 bundle + slots 的 PoC 环境包"
+  default_prompt: "使用 $env-to-zhongjing-poc 把我现在的手工调试流程转换成 Zhongjing PoC bundle + slots。"

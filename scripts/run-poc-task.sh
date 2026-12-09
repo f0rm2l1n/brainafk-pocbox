@@ -28,5 +28,6 @@ case "$provider" in
     ;;
   *) echo "unsupported provider: $provider (expected opencode or xiaoo)" >&2; exit 2 ;;
 esac
+export PYTHONUTF8="${PYTHONUTF8:-1}"
 export PATH="$(dirname "$xiaoo_bin"):$(dirname "$opencode_bin"):$PATH"
 exec "$venv_python" "$repo_root/sdk/run_poc_task.py" "$@"

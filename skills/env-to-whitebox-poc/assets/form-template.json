@@ -1,0 +1,26 @@
+{
+  "level": 1,
+  "run": {
+    "host": "RUN_HOST",
+    "port": 22,
+    "user": "poc",
+    "credential": "",
+    "workdir": "/srv/poc/demo"
+  },
+  "build": {
+    "enabled": false,
+    "host": "",
+    "port": 22,
+    "user": "",
+    "credential": "",
+    "workdir": ""
+  },
+  "auth": {
+    "url": "",
+    "username": "",
+    "password": ""
+  },
+  "topology_file": "",
+  "description": "目标、运行环境、runtime、编译、运行、成功信号、清理边界和限制。",
+  "workdir_root": ""
+}

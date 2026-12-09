@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# 替换成你的 runtime 的停止方式，然后去掉 .example 后缀并 chmod +x。
+# 可选做法：
+#   - pid 文件：读取 "<pid> <starttime>"，校验 /proc/<pid>/stat 第 22 字段再 kill，
+#     避免 PID 复用；daemon exec 后 cmdline 可能不含 runtime 路径，不要只靠 cmdline 匹配。
+#   - systemd：systemctl --user stop my-runtime.service
+#   - docker：docker stop my-runtime
+# 不要用 pkill -f "$runtime"：脚本自身命令行也包含该路径，会误杀自己。
+set -euo pipefail
+
+runtime="${1:?usage: stop-runtime.sh RUNTIME_DIR}"
+echo "TODO: stop runtime at $runtime" >&2
+exit 2

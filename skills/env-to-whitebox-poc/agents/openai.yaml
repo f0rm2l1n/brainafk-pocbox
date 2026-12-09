@@ -1,0 +1,4 @@
+interface:
+  display_name: "环境转白盒 PoC 表单"
+  short_description: "把手工环境整理成白盒 PoC 动态验证表单并检查并发风险"
+  default_prompt: "使用 $env-to-whitebox-poc 帮我整理白盒 PoC 动态验证环境并检查工作目录风险。"

@@ -70,13 +70,13 @@ rmdir "$backup_dir"
 restore_dir="$(mktemp -d "$slots_dir/.$slot_id.restore.XXXXXX")"
 mkdir -p "$restore_dir/runtime" "$restore_dir/payloads" "$restore_dir/run" \
   "$restore_dir/healthcheck" "$restore_dir/evidence" "$restore_dir/poc_in" \
-  "$restore_dir/src"
+  "$restore_dir/mod_in" "$restore_dir/mod_src" "$restore_dir/src"
 install -m 0444 "$recovery_tmp/runtime/Image" "$restore_dir/runtime/Image"
 install -m 0444 "$recovery_tmp/runtime/rootfs.cpio" "$restore_dir/runtime/rootfs.cpio"
 install -m 0444 "$recovery_tmp/payloads/vuln_misc.ko" "$restore_dir/payloads/vuln_misc.ko"
 chmod 0755 "$restore_dir" "$restore_dir/runtime" "$restore_dir/payloads"
 chmod 0755 "$restore_dir/run" "$restore_dir/healthcheck" "$restore_dir/evidence" \
-  "$restore_dir/poc_in" "$restore_dir/src"
+  "$restore_dir/poc_in" "$restore_dir/mod_in" "$restore_dir/mod_src" "$restore_dir/src"
 
 if [ -e "$slot_dir" ] || [ -L "$slot_dir" ]; then
   mv -- "$slot_dir" "$backup_dir"

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Zhongjing 与白盒互转"
+  short_description: "在 Zhongjing bundle 与白盒 PoC 表单之间互相转化"
+  default_prompt: "使用 $zhongjing-versus-whitebox 帮我把现有环境在 Zhongjing 和白盒之间转换。"

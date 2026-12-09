@@ -27,8 +27,9 @@ RUN if [ -n "$DEBIAN_APT_MIRROR" ]; then \
     fi \
     && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-       bash binutils-aarch64-linux-gnu ca-certificates coreutils cpio file gcc-aarch64-linux-gnu \
-       grep jq libc6-dev-arm64-cross openssh-server procps qemu-system-arm tar util-linux xz-utils \
+       bash bc binutils-aarch64-linux-gnu bison ca-certificates coreutils cpio file flex gcc \
+       gcc-aarch64-linux-gnu grep jq libc6-dev-arm64-cross libelf-dev libssl-dev make \
+       openssh-server procps qemu-system-arm tar util-linux xz-utils \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /srv/pocenv/home /srv/pocenv/slots \
     && useradd --home-dir /srv/pocenv/home --shell /bin/bash pocenv \

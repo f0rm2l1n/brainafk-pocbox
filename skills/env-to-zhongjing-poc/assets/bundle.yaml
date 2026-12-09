@@ -1,0 +1,14 @@
+# Bundle 清单模板。把 name、guide 和 hook 路径替换成实际值。
+schema_version: brainafk.external_environment_bundle.v2
+name: __ENVIRONMENT_NAME__
+display_name: __DISPLAY_NAME__
+
+documents:
+  guide:
+    - docs/ENVIRONMENT_GUIDE.md
+
+framework:
+  hooks:
+    activate_on_lease: scripts/activate-on-lease.sh
+    healthcheck_on_lease: scripts/healthcheck-on-lease.sh
+    cleanup_on_release: scripts/cleanup-slot.sh

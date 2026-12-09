@@ -276,7 +276,18 @@ def _render(root_dir: Path | None, db: Path | None, limit: int, snapshot: Path |
     return 2
 
 
+def _configure_stdio_utf8() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
 def main() -> int:
+    _configure_stdio_utf8()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root-dir", type=Path, help="SDK root_dir (searches opencode.db/agent_logs)")
     parser.add_argument("--db", type=Path, help="explicit opencode.db path")

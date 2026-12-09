@@ -11,7 +11,8 @@ PoC 为静态 ARM64 ELF，在 QEMU guest 中调用 misc ioctl，再通过完整�
   只读恢复包为两个 slot 提供干净二进制基线。
 - `reports/real-report.md` 是 SDK 输入；仓库不提供可直接复现的 PoC。
 - `src/` 是目标模块参考源码；`payloads/vuln_misc.ko` 是恢复基线中的模块文件。
-- bundle 有且只有三个 handbook：编译、运行、诊断。
+- `runtime/kernel.config` 记录了编译 `Image.xz`（Linux 6.6.139 ARM64 + KASAN）的内核配置；仓库**不存放完整内核源码**。需要支持 Agent 修改/插桩重编 `vuln_misc.ko` 时，运行 `./scripts/prepare-kbuild.sh`（支持 `KERNEL_TARBALL=/path/to/linux-6.6.139.tar.xz` 或自动从 `KERNEL_SOURCE_URL` 下载，默认 `https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.139.tar.xz`）。
+- bundle 包含四个 handbook：`compile-module`（可选 `.ko` 插桩重编）、`compile-poc`、`run-poc`、`debug-poc`。
 
 两个 slot 演示两套可租用的目标环境，不是两台物理设备。真机接入时，一行对应一台设备，替换
 该行的连接信息和 bundle hooks。

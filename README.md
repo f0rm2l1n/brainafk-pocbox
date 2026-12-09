@@ -1,29 +1,34 @@
 # BrainAFK Standalone PoC SDK Example
 
-本仓库用一个可运行的 C PoC 示例展示 Standalone SDK 如何接入 external 环境和 slot inventory。
+本仓库演示如何制作、转化并运行 **BrainAFK Standalone PoC** 所需的外部环境（`environment_bundle` + `slots.jsonl`），并提供从入门到进阶的可运行示例、环境转化文档以及配套 Agent Skills。
 
-## 示例
+## 目录总览
 
-[Linux misc driver](examples/linux-kernel-misc-driver/README.md) 提供一份漏洞报告、一个 ARM64
-内核模块和两个独立 QEMU 目标。Agent 编译 C PoC 为静态 ELF，在选中的目标上运行，并用完整的
-内核串口日志分析漏洞模块行为。目标内核启用了 KASAN，可提供额外的内核诊断信息。
-
-当前拓扑是一台 Docker SSH 主机容器承载两个 QEMU guest；它演示两个可租用环境的 slot
-合同，不代表两台物理设备。接入真机时，为每台设备提供一行 slot，并实现对应的连接、健康检查
-和清理 hooks。
+- **设计理念与演进故事**：[从一份产品源码到可并发的 PoC 与修复环境（以 `userspace-shared-lib` 为例）](docs/PRODUCT_TO_RUNTIME_STORY.md)
+- **环境制作与转化教程**：[如何制作和转化 BrainAFK PoC 环境](docs/ENV_CONVERSION_GUIDE.md)
+- **配套 Skills**：[`skills/`](skills/)
+  - [`skills/env-to-zhongjing-poc/`](skills/env-to-zhongjing-poc/SKILL.md)：把已有手工验证环境转化为 `environment_bundle` + `slots.jsonl`（附带契约校验器 `validate_deliverables.py`）
+  - [`skills/env-to-whitebox-poc/`](skills/env-to-whitebox-poc/SKILL.md)：整理白盒 PoC 表单与隔离工作区
+  - [`skills/zhongjing-versus-whitebox/`](skills/zhongjing-versus-whitebox/SKILL.md)：在白盒 PoC 与 Zhongjing `bundle + slots` 之间互相迁移
+- **可运行示例**：
+  1. **入门示例（OSS-Fuzz 用户态 `.so` 库：`CivetWeb`）**：[`examples/civetweb-shared-lib/`](examples/civetweb-shared-lib/README.md)
+     - 基于真实 OSS-Fuzz C 项目 CivetWeb v1.16（`libcivetweb.so`），无需 Docker / QEMU，在本机用两个隔离目录 slot 演示 `bundle + slots.jsonl`。
+     - 启用 ASan，支持 Agent 修改/插桩 `src/civetweb.c` 重编 `libcivetweb.so`（`compile-lib`）、编译 PoC（`compile-poc`）、运行（`run-poc`）与日志诊断（`debug-poc`）。
+  2. **进阶示例（Linux ARM64 内核模块）**：[`examples/linux-kernel-misc-driver/`](examples/linux-kernel-misc-driver/README.md)
+     - 一台 Docker SSH 主机容器承载两个独立 ARM64 QEMU guest（KASAN 启用）。
+     - 支持静态 ARM64 PoC 交叉编译（`compile-poc`）以及**内核模块 `.ko` 插桩重编与注入**（`compile-module`，通过 `scripts/prepare-kbuild.sh` 按需拉取/准备内核 kbuild 头文件，不将完整内核源码放入 Git）。
 
 ## 准备与运行
 
-从干净主机安装 Python SDK、OpenCode 和 xiaoO、导入 Debian base image、启动两个 slot 并运行 PoC task，请按[安装指南](INSTALL.md)操作。运行时可用 `--llm-provider opencode` 或 `--llm-provider xiaoo` 选择 agent CLI；只使用 xiaoO 时可通过 `./scripts/install.sh --provider xiaoo` 安装，不需要 Node.js/npm。
+从干净主机安装 Python SDK、OpenCode 和 xiaoO、导入 Debian base image、启动示例 slot 并运行 PoC task，请按[安装指南](INSTALL.md)操作。运行时可用 `--llm-provider opencode` 或 `--llm-provider xiaoo` 选择 agent CLI；只使用 xiaoO 时可通过 `./scripts/install.sh --provider xiaoo` 安装，不需要 Node.js/npm。
+
+```bash
+./scripts/install.sh
+```
 
 Standalone PoC 的 Python SDK 参数、重试层级和本例 runner 的透传关系见[SDK 参数说明](SDK_PARAMETERS.md)。
 
-模型网关要求 `X-Codehub` 等额外请求头时，runner 支持可重复的
-`--llm-header 'NAME=VALUE'`，并推荐用 `{env:VAR}` 引用环境变量中的密钥。该能力需要本仓库
-`resources/` 中当前版本的 BrainAFK wheel。
-
-`--llm-header` 会透传到 `LLMConfig.headers`，再由 SDK 写入 OpenCode 的 provider headers 或
-xiaoO 的 `[llm.request_header_env]`；`{env:VAR}` 读取启动 runner 的进程环境。
+模型网关要求 `X-Codehub` 等额外请求头时，runner 支持可重复的 `--llm-header 'NAME=VALUE'`，并推荐用 `{env:VAR}` 引用环境变量中的密钥。该能力需要本仓库 `resources/` 中当前版本的 BrainAFK wheel。
 
 任务运行期间可以用 `scripts/inspect-poc-progress.py` 查看 OpenCode 对话进度：
 
@@ -33,13 +38,7 @@ python3 scripts/inspect-poc-progress.py --root-dir /tmp/brainafk-poc-task --watc
 
 任务结束后会自动回退到 `agent_logs/`，也可以加 `--snapshot` 保存运行中的原始 DB。
 
-```bash
-./scripts/install.sh
-```
-
-Linux misc driver bundle 只包含 `compile-poc`、`run-poc`、`debug-poc` 三个 handbook。详见[环境指南](examples/linux-kernel-misc-driver/environment_bundle/docs/ENVIRONMENT_GUIDE.md)。
-
-环境准备的两个常见默认值：
+环境准备的两个常见默认值（Docker SSH 示例）：
 
 - SDK 与 Docker 主机同机时，`POCENV_PUBLIC_HOST` 直接使用默认的 `127.0.0.1`；只有 SDK 在另一台机器/容器时才需要覆盖。
 - 以 root 运行 setup 时，脚本会自动把容器内的 `pocenv` 映射到 UID/GID `1000`，无需手动处理。

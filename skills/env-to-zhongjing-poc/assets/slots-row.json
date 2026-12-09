@@ -1,0 +1,40 @@
+{
+  "slot_id": "__SLOT_ID__",
+  "transport": {
+    "kind": "ssh"
+  },
+  "ssh": {
+    "host": "__HOST__",
+    "port": 22,
+    "user": "__USER__",
+    "identity_file": "ssh/id_ed25519",
+    "known_hosts_file": "ssh/known_hosts"
+  },
+  "work_dir": "__WORK_DIR__",
+  "build": {
+    "command": "__TOOL__ verify --slot __SLOT_ID__",
+    "output_hint": "__WORK_DIR__/poc_in/poc"
+  },
+  "run": {
+    "command": "__TOOL__ run --slot __SLOT_ID__",
+    "evidence_hint": "__WORK_DIR__/run/serial.log",
+    "poc_in": "__WORK_DIR__/poc_in"
+  },
+  "healthcheck": {
+    "command": "__TOOL__ healthcheck --slot __SLOT_ID__"
+  },
+  "cleanup": {
+    "command": "__TOOL__ cleanup --slot __SLOT_ID__"
+  },
+  "logs": {
+    "serial_log": "__WORK_DIR__/run/serial.log",
+    "evidence_dir": "__WORK_DIR__/evidence"
+  },
+  "runtime": {
+    "kernel_image": "__WORK_DIR__/runtime/Image",
+    "rootfs_cpio": "__WORK_DIR__/runtime/rootfs.cpio"
+  },
+  "payloads": {
+    "module_ko": "__WORK_DIR__/payloads/module.ko"
+  }
+}

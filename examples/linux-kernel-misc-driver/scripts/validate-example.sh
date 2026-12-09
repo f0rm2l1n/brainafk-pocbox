@@ -13,8 +13,9 @@ required_paths=(
   compose.yaml docker/Dockerfile docker/pocenv-entrypoint.sh docker/remote/pocenv-slot-common.sh scripts/check-deps.sh
   docker/remote/pocenv-verify docker/remote/pocenv-run docker/remote/pocenv-healthcheck docker/remote/pocenv-cleanup
   environment_bundle/bundle.yaml environment_bundle/docs/ENVIRONMENT_GUIDE.md
-  environment_bundle/handbooks/compile-poc/SKILL.md environment_bundle/handbooks/run-poc/SKILL.md environment_bundle/handbooks/debug-poc/SKILL.md
+  environment_bundle/handbooks/compile-module/SKILL.md environment_bundle/handbooks/compile-poc/SKILL.md environment_bundle/handbooks/run-poc/SKILL.md environment_bundle/handbooks/debug-poc/SKILL.md
   environment_bundle/lib/ssh-common.sh
+  environment_bundle/handbooks/compile-module/scripts/ssh-build-module.sh
   environment_bundle/handbooks/compile-poc/scripts/ssh-build.sh
   environment_bundle/handbooks/run-poc/scripts/run-poc.sh
   environment_bundle/handbooks/debug-poc/scripts/collect-evidence.sh

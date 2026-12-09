@@ -39,6 +39,19 @@ mkdir -p "$artifact_root"
   --include "$repo_root/src/zhongjing_sec_vuln_ioctl.h" \
   "$repo_root/../../harness/linux-kernel-misc-driver/trigger.c" poc >/dev/null
 
+# If kbuild headers are prepared, also test instrumenting and rebuilding vuln_misc.ko.
+kbuild_ready=no
+if [ -s "$repo_root/artifacts/shared/kbuild/include/generated/autoconf.h" ]; then
+  kbuild_ready=yes
+  inst_mod="$(mktemp --suffix=.c)"
+  sed 's/pr_info("zhongjing_sec_vuln_misc: registered/pr_err("zhongjing_sec_vuln_misc: instrumented_ko=yes; registered/' \
+    "$repo_root/src/vuln_misc.c" > "$inst_mod"
+  "$repo_root/environment_bundle/handbooks/compile-module/scripts/ssh-build-module.sh" "$selected_slot" \
+    --include "$repo_root/src/zhongjing_sec_vuln_ioctl.h" \
+    "$inst_mod" >/dev/null
+  rm -f "$inst_mod"
+fi
+
 # Boot the guest and let the fixture run under KASAN.
 set +e
 QEMU_TIMEOUT_SECONDS="${QEMU_TIMEOUT_SECONDS:-600}" QEMU_MEMORY_MB="${QEMU_MEMORY_MB:-1024}" \
@@ -54,6 +67,9 @@ POCENV_ARTIFACT_ROOT="$artifact_root" "$script_dir/collect-evidence.sh" "$select
 grep -q 'module inserted' "$artifact_root/qemu-serial.log"
 grep -q 'guest ready' "$artifact_root/qemu-serial.log"
 grep -q 'BUG: KASAN:' "$artifact_root/qemu-serial.log"
+if [ "$kbuild_ready" = yes ]; then
+  grep -q 'instrumented_ko=yes' "$artifact_root/qemu-serial.log"
+fi
 
 cleanup_output="$("$script_dir/cleanup-slot.sh" "$selected_slot")"
 printf '%s\n' "$cleanup_output" > "$artifact_root/cleanup.log"

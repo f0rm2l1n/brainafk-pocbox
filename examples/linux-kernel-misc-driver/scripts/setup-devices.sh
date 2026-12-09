@@ -104,7 +104,8 @@ for slot_number in 1 2; do
   slot_dir="$repo_root/artifacts/slots/$slot_id"
   rm -rf -- "$slot_dir"
   mkdir -p "$slot_dir/runtime" "$slot_dir/payloads" "$slot_dir/run" \
-    "$slot_dir/healthcheck" "$slot_dir/evidence" "$slot_dir/poc_in" "$slot_dir/src"
+    "$slot_dir/healthcheck" "$slot_dir/evidence" "$slot_dir/poc_in" \
+    "$slot_dir/mod_in" "$slot_dir/mod_src" "$slot_dir/src"
   install -m 0444 "$shared_runtime_dir/Image" "$slot_dir/runtime/Image"
   install -m 0444 "$shared_runtime_dir/rootfs.cpio" "$slot_dir/runtime/rootfs.cpio"
   install -m 0444 "$shared_payloads_dir/vuln_misc.ko" "$slot_dir/payloads/vuln_misc.ko"
@@ -147,8 +148,8 @@ python3 - "$public_host" "$public_port" "$ssh_user" > "$inventory_tmp" <<'PY'
 import json
 import sys
 host, port, user = sys.argv[1:]
-identity = "${POCENV_ENV_BUNDLE_ROOT}/ssh/id_ed25519"
-known_hosts = "${POCENV_ENV_BUNDLE_ROOT}/ssh/known_hosts"
+identity = "ssh/id_ed25519"
+known_hosts = "ssh/known_hosts"
 for number in (1, 2):
     slot_id = f"qemu-kasan-slot-{number}"
     work_dir = f"/srv/pocenv/slots/{slot_id}"
@@ -183,6 +184,10 @@ while IFS= read -r row; do
   "$script_dir/validate-slot.sh" "$selected" >/dev/null
   rm -f "$selected"
 done < "$inventory"
+
+if [ -n "${KERNEL_TARBALL:-}" ] || [ -s "$repo_root/artifacts/downloads/linux-6.6.139.tar.xz" ]; then
+  "$script_dir/prepare-kbuild.sh"
+fi
 
 echo "setup=ok"
 echo "ssh_endpoint=$ssh_user@$public_host:$public_port"
