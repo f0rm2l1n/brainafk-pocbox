@@ -43,10 +43,12 @@ RUN set -eux; \
         ca-certificates \
         cmake \
         cpio \
+        file \
         flex \
         gcc-aarch64-linux-gnu \
         g++-aarch64-linux-gnu \
         git \
+        jq \
         kmod \
         libglib2.0-dev \
         libkeyutils-dev \
@@ -71,6 +73,7 @@ RUN set -eux; \
         ninja-build \
         pkg-config \
         python3 \
+        qemu-system-arm \
         rsync \
         zlib1g-dev \
         xz-utils; \
