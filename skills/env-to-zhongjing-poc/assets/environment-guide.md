@@ -13,6 +13,7 @@
 ## 槽位与边界
 
 - 本次任务只允许操作 `$BRAINAFK_ENV_SLOT_JSON` 指向的槽位。
+- 远程接入：通过 `$BRAINAFK_ENV_SLOT_JSON` 中的 `ssh` 信息连接目标隔离环境（不要直接依赖本地宿主机路径，也不要在指南中暴露宿主机 Docker）。
 - 不要访问 inventory 中的其他槽位，也不要修改共享基线。
 - 槽位工作目录：`__WORK_DIR__`
 - 共享只读资产：`__SHARED_DIR__`

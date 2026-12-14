@@ -7,6 +7,8 @@ description: 把一个已有的手工调试或验证环境转换成 Zhongjing/Br
 
 本 skill **只是一个转换器**：不重写用户的调试/验证逻辑，也不替平台执行 PoC，而是把现有环境的连接方式、操作说明和生命周期脚本，转换成 Zhongjing/BrainAFK external 契约要求的**两个独立产物**。
 
+> **核心前提（远程可达优先）**：Zhongjing 平台部署在独立的远程服务器上，远程 Agent 只能通过网络访问你提供的槽位。因此，**除仅用于本机 `BrainAFKPocEngine` 单机调试的场景外，所有交付给 Zhongjing 的槽位都必须做到“远程可访问 + 环境隔离”**（推荐：**每槽独立容器 / VM + SSH**，或独立远端测试机/开发板）。不要直接把开发者本机裸目录（如 `/tmp/...`、`/home/...`）当作生产 slot 交付给远程 Zhongjing。
+
 ## 两个独立交付产物
 
 转换完成后，必须产出**彼此独立**的两样东西（不要把 `slots.jsonl` 塞进 `bundle` 里，也不要把本 skill 目录打包进去）：
@@ -33,16 +35,23 @@ description: 把一个已有的手工调试或验证环境转换成 Zhongjing/Br
 
 ## 转换工作流
 
-### 1. 盘点现有环境与并发边界
+### 1. 盘点现有环境、远程入口与并发边界
 
-记录现有手工验证的最小闭环：入口方式（SSH / 容器 / 开发板 / 本地隔离目录）、构建/运行命令、成功信号、产物路径、以及**真实可并发的隔离单元数量**。
+记录现有手工验证的最小闭环：入口方式（**远程 SSH + 容器 / VM / 开发板**；仅单机 SDK 调试才用本地隔离目录）、构建/运行命令、成功信号、产物路径、以及**真实可并发的隔离单元数量**。
 
+- **如果用户当前只在开发机本地手工跑通**：不要直接把本机目录硬转成 `work_dir` 完事——先将其封装为远程可达的隔离单元（推荐每槽一个独立容器或 VM，仅暴露 SSH 端口；在 `ENVIRONMENT_GUIDE.md` 中只描述标准 SSH/构建运行入口，**不要让 Agent 感知宿主机 Docker**）。
+- **网络可达性**：`ssh.host` / `port` 必须填写 **Zhongjing 远程服务器可直接访问到的 IP/域名与端口**（除非目标容器明确与 Zhongjing 部署在同一台宿主机上，否则不要写 `127.0.0.1`）。
+- **必须预置 Zhongjing PoC Worker 公钥**：无论是 Docker 容器还是 VM，都必须把 Zhongjing PoC Worker 默认公钥（`brainafk-sdk-worker-default`）写入目标登录用户的 `~/.ssh/authorized_keys`（目录权限 `700`，文件权限 `600`）：
+  ```text
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDJfR0Dnc6OVReBzeFmFFzjzb7mlccXBI8cwT5gyCNar brainafk-sdk-worker-default
+  ```
 - 每个真实隔离单元对应 `slots.jsonl` 的一行；不确定并发能力时先只写 1 个槽位。
 - 不要为了凑数写多个共享同一内核状态或同一可写目录的槽位。隔离方案选型见 [references/isolation-patterns.md](references/isolation-patterns.md)。
 
-### 2. 设计 `slots.jsonl`（不要自造平台占位符）
+### 2. 设计 `slots.jsonl`（默认包含远程 SSH 字段，不要自造平台占位符）
 
 - 平台仅强制校验：**每行是 JSON 对象、`slot_id` 非空且不重复**（文件 ≤ 10 MiB、≤ 1000 行）。
+- 面向远程 Zhongjing 平台时，每行应包含 `transport: {"kind": "ssh"}` 与 `ssh` 连接信息（`host`、`port`、`user`、`identity_file`、`known_hosts_file`）。
 - **平台不会展开 `slots.jsonl` 里的 `${...}` 环境变量**，而是原样投影为单行 `$BRAINAFK_ENV_SLOT_JSON`（权限 `0600`）。需要引用 bundle 内文件（如 SSH 私钥）时，请在 `slots.jsonl` 中写**相对于 bundle 根目录的相对路径**（如 `"ssh/id_ed25519"`），并在脚本中用 `"$BRAINAFK_ENV_BUNDLE_ROOT/<relpath>"` 解析；**不要使用不存在的 `${POCENV_ENV_BUNDLE_ROOT}`**。
 - 槽位结构模板见 [assets/slots-row.json](assets/slots-row.json)。
 

@@ -4,6 +4,8 @@
 
 仓库内同时维护了配套的 Agent Skills（位于 [`skills/`](../skills/)），可直接交由 AI 编程助手辅助完成环境转化与校验。
 
+> **重要前提（远程 Zhongjing 架构要求）**：Zhongjing 平台部署在独立的远程服务器上，远程 Agent 需要通过网络访问你搭建好的执行环境。因此，**真实接入 Zhongjing 时，槽位必须做成“远程 SSH 可达 + 容器/VM 隔离”**（推荐每槽一个独立容器或 VM，仅暴露 SSH 端口，`slots.jsonl` 填写 Zhongjing 可达的 `ssh.host` / `port` 与相对路径私钥）。仓库内 `examples/` 默认使用本机目录 slot，仅用于单机跑通 SDK 契约与构建流程演示；上平台部署时请务必按 [隔离方式选型](../skills/env-to-zhongjing-poc/references/isolation-patterns.md) 封装为远程 SSH 槽位。
+
 ---
 
 ## 一、先选参考示例：从简到繁
@@ -42,10 +44,14 @@ BrainAFK external 环境只要求**两个彼此独立**的交付物（不要把 
 
 ## 三、五步把现有环境转化为 Bundle + Slots
 
-### 第 1 步：盘点最小闭环与并发隔离边界
+### 第 1 步：盘点最小闭环、远程入口与并发隔离边界
 
 先记录手工验证时实际执行的最小步骤：
-- **入口方式**：本机目录、Docker SSH、独立 VM 还是物理开发板？
+- **远程入口与隔离形态**：**生产接入 Zhongjing 默认要求远程 SSH + 容器 / 独立 VM / 物理开发板**（确保远程服务器上的 Agent 可直接 SSH 接入）；仅在本机用 `BrainAFKPocEngine` 调试时才使用本机隔离目录。
+- **预置 Zhongjing Worker 公钥**：无论目标槽位是容器还是 VM，都必须将 Zhongjing PoC Worker 默认公钥（`brainafk-sdk-worker-default`）写入对应登录用户的 `~/.ssh/authorized_keys`（`chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys`）：
+  ```text
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDJfR0Dnc6OVReBzeFmFFzjzb7mlccXBI8cwT5gyCNar brainafk-sdk-worker-default
+  ```
 - **构建/插桩方式**：需要编译 PoC，还是也需要重编目标二进制 / `.so` / `.ko` 以支持插桩？
 - **成功信号**：日志里出现什么才算触发漏洞（如 `ERROR: AddressSanitizer:`、`BUG: KASAN:`、特定返回码）？
 - **真实并发上限**：有多少个**彼此不共享可写目录、不共享内核状态、不抢占同一端口**的独立执行单元？
@@ -55,7 +61,7 @@ BrainAFK external 环境只要求**两个彼此独立**的交付物（不要把 
 ### 第 2 步：设计 `slots.jsonl`
 
 - 平台仅强制校验：**每行是合法 JSON 对象、存在非空且不重复的 `slot_id`**（单个文件 ≤ 10 MiB、≤ 1000 行）。
-- 其余字段（如 `work_dir`、`shared_dir`、`ssh`）完全由你的 hook 与 handbook 脚本自定义读取。
+- 面向远程 Zhongjing 部署时，每行应包含 `"transport": {"kind": "ssh"}` 与 `"ssh": {"host": ..., "port": ..., "user": ..., "identity_file": "ssh/id_ed25519", "known_hosts_file": "ssh/known_hosts"}`，且 `host` 必须为 Zhongjing 服务器网络可达的地址（其余字段如 `work_dir`、`shared_dir` 由你的 hook 与 handbook 脚本自定义读取）。
 - **重要避坑**：平台**不会展开 `slots.jsonl` 里的 `${...}` 环境变量**。如果脚本需要引用 bundle 内文件（如 SSH 私钥 `ssh/id_ed25519`），请在 `slots.jsonl` 中写相对于 bundle 根目录的相对路径，然后在脚本中用 `"$BRAINAFK_ENV_BUNDLE_ROOT/<相对路径>"` 拼接。
 
 ### 第 3 步：编写 `bundle.yaml` 与 3 个生命周期 Hook

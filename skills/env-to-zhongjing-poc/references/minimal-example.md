@@ -1,4 +1,6 @@
-# 最小可用示例（4 个文件直接跑通）
+# 最小可用示例（4 个文件跑通契约自检）
+
+> **注意**：[assets/minimal-example/](../assets/minimal-example/) 使用本地 `work_dir`（`local-slot-1`），**仅用于 4 个文件的最小契约自检与 `validate_deliverables.py` 冒烟演示**。由于 Zhongjing 部署在独立远程服务器上，**真实接入 Zhongjing 时不要直接交付这种本地路径 slot，而应按下方“扩展到远程 Zhongjing 环境”加上容器/VM 隔离与 `ssh` 远程入口**（参考 [assets/slots-row.json](../assets/slots-row.json)）。
 
 如果你只是想先看清 `bundle` 和 `slots.jsonl` 最少需要什么，直接看 [assets/minimal-example/](../assets/minimal-example/)。它只包含 **4 个文件**，不依赖 Docker 或远端 SSH 就能在本机直接跑通校验、健康检查模拟与 ZIP 导出：
 

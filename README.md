@@ -23,7 +23,7 @@
 
 ## 已收录环境案例（`examples/`）
 
-后续新增的各目标环境案例均统一维护在 [`examples/`](examples/) 下：
+后续新增的各目标环境案例均统一维护在 [`examples/`](examples/) 下。**注意**：下列案例默认使用本机目录 slot 以便单机快速跑通 SDK 契约与构建演示；**实际接入远程 Zhongjing 平台时，请使用容器/VM 将每个 slot 封装为远程 SSH 可达的独立环境**（见 [`skills/env-to-zhongjing-poc/`](skills/env-to-zhongjing-poc/SKILL.md) 与 [隔离方式选型](skills/env-to-zhongjing-poc/references/isolation-patterns.md)）。
 
 | 案例目录 | 目标类型 | 运行形态与并发隔离 | 构建 / 插桩能力 | 入口文档 |
 | --- | --- | --- | --- | --- |

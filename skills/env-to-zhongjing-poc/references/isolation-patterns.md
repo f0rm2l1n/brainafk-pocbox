@@ -1,6 +1,6 @@
 # 隔离方式的选择
 
-Bundle 契约不要求 Docker。它只要求三件事：agent 能从唯一入口进来、只操作分配给它的槽位、离开后能恢复干净。容器只是实现这三件事最省事的一种方式。
+Bundle 契约不绑定某一种虚拟化技术，但**因为 Zhongjing 部署在独立远程服务器上**，生产接入的槽位必须满足两个核心条件：**远程可达（通常为 SSH）+ 单槽状态隔离**。
 
 先想清楚要隔离什么：
 
@@ -11,31 +11,36 @@ Bundle 契约不要求 Docker。它只要求三件事：agent 能从唯一入口
 | 网络 | 访问内网其他机器、绑定宿主机端口、外联下载 |
 | 身份 | root 权限、共享用户、可写入的系统目录 |
 
-## 方案 A：Docker SSH host（示例采用）
+## 方案 A：Docker 容器 + SSH（Zhongjing 远程接入首选）
 
-一台容器只做执行宿主，agent 通过 SSH 进来。容器里再按槽位划分目录，或者每个槽位一个子进程/子容器。
+每个槽位对应一个独立容器（或同一容器内严格隔离的用户/目录），容器只对外暴露 **SSH 端口**，远程 Zhongjing 上的 Agent 通过 SSH 进入容器工作（环境说明里只描述远程主机/SSH 入口，不让 Agent 感知宿主机 Docker）。
 
 适合：
 
-- 宿主机上已经有 Docker；
-- 需要在一台机器上同时跑多个隔离任务；
-- 环境依赖可以打成镜像，希望随时重建。
+- 执行机上已经安装 Docker；
+- 需要在一台执行机上同时跑多个隔离任务；
+- 环境依赖可以打成镜像，希望随时重建；
+- 需要从远程 Zhongjing 服务器通过 `host:port` 直接连入。
 
 要点：
 
-- 只发布一个 SSH 端口，其他端口不暴露；
-- `volumes` 只挂共享基线（只读）和槽位目录；
+- 只发布 SSH 端口（如槽位 1 映射 `2201:22`、槽位 2 映射 `2202:22`），且 `slots.jsonl` 中的 `ssh.host` 填写 **Zhongjing 服务器可达的执行机 IP/域名**（不要写 `127.0.0.1`，除非明确同机部署）；
+- 必须在容器目标用户的 `~/.ssh/authorized_keys` 中预置 Zhongjing PoC Worker 公钥 `brainafk-sdk-worker-default`（`chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys`）：
+  ```text
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDJfR0Dnc6OVReBzeFmFFzjzb7mlccXBI8cwT5gyCNar brainafk-sdk-worker-default
+  ```
+- `volumes` 只挂共享基线（只读）和对应槽位目录；
 - 容器内默认非 root；隔离完整且只挂专用目录时 root 可接受；非 root 时 UID/GID 与宿主机 bind mount 属主对齐；
 - 不挂 `docker.sock`，不用 `network_mode: host`，不挂 `/` 或 home；
 - host key 持久化，或在重建后重新 `ssh-keyscan`。
 
-局限：容器不是 VM。如果 PoC 直接利用容器内内核，隔离强度不够。示例的做法是把真正被攻击的内核放进 QEMU，容器只托管 QEMU。
+局限：容器不是 VM。如果 PoC 直接利用容器内内核，隔离强度不够。内核/驱动场景的做法是把真正被攻击的内核放进 QEMU，容器只托管 QEMU。
 
 ## 方案 B：已有 VM
 
 用户已经有一台测试 VM，最省事的是直接把它当一个槽位，或者克隆出多个槽位。
 
-- 入口：SSH 或串口控制台；
+- 入口：SSH 或串口控制台（VM 内同样须将 `brainafk-sdk-worker-default` 公钥写入 `~/.ssh/authorized_keys`）；
 - 隔离：VM 本身；
 - 基线：VM 快照或镜像；
 - cleanup：回滚到快照，或销毁后从镜像重建；

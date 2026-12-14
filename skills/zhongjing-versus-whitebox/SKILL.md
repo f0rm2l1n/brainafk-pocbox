@@ -12,6 +12,8 @@ description: 在融合引擎白盒 PoC 表单与 Zhongjing bundle + slots 之间
 
 转化时保留 runtime、脚本和成功信号，只换“外壳”。不要重写 PoC。
 
+> **远程可达要求**：Zhongjing 部署在独立远程服务器上，转化为 Zhongjing `slots.jsonl` 时，每个槽位都应是**远程 SSH 可达的隔离执行单元**（包含 `transport.kind = "ssh"` 与 `ssh` 字段，填写 Zhongjing 服务器可达的 `host:port`），不要直接交付开发者本机的裸目录路径；同时须在目标 VM/容器的 `~/.ssh/authorized_keys` 中预置 Zhongjing Worker 公钥 `brainafk-sdk-worker-default`（`ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDJfR0Dnc6OVReBzeFmFFzjzb7mlccXBI8cwT5gyCNar brainafk-sdk-worker-default`）。
+
 ## 先判断方向
 
 | 场景 | 做法 |
