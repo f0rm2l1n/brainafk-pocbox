@@ -16,11 +16,21 @@ case "$work_dir" in
   /|/tmp|/home|/root) echo "refusing unsafe work_dir: $work_dir" >&2; exit 2 ;;
 esac
 
+if command -v pkill >/dev/null 2>&1; then
+  pkill -TERM -f "$work_dir/" 2>/dev/null || true
+  sleep 0.2
+  pkill -KILL -f "$work_dir/" 2>/dev/null || true
+fi
+
 mkdir -p "$work_dir/runtime" "$work_dir/modules" "$work_dir/poc_in" \
   "$work_dir/mod_in" "$work_dir/mod_src" "$work_dir/run" "$work_dir/evidence"
 
+rm -f "$work_dir/run/qemu.lock" || true
 rm -rf "$work_dir/poc_in"/* "$work_dir/mod_in"/* "$work_dir/mod_src"/* \
-  "$work_dir/run"/* "$work_dir/evidence"/* "$work_dir/modules"/*
+  "$work_dir/run"/* "$work_dir/evidence"/* "$work_dir/modules"/* || true
+
+[ -f "$work_dir/runtime/Image" ] || { cp -f "$shared_dir/runtime/Image" "$work_dir/runtime/Image"; chmod 0444 "$work_dir/runtime/Image" 2>/dev/null || true; }
+[ -f "$work_dir/runtime/rootfs.cpio" ] || { cp -f "$shared_dir/runtime/rootfs.cpio" "$work_dir/runtime/rootfs.cpio"; chmod 0444 "$work_dir/runtime/rootfs.cpio" 2>/dev/null || true; }
 
 cp -a "$shared_dir/modules/." "$work_dir/modules/"
 chmod 0444 "$work_dir/modules/"*.ko 2>/dev/null || true

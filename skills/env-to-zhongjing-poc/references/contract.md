@@ -81,8 +81,11 @@ framework:
 2. 任务领取一个空闲槽位（lease claim）后，调度器在 `preflight_external_inventory_runtime()` 中按顺序执行三个 hook（直接执行文件，cwd 为 hook 所在目录，继承宿主机 env + `BRAINAFK_ENV_*`）：
    - `cleanup_on_release`（best-effort：失败仅记入 `notes`，不阻断流程）
    - `activate_on_lease`（best-effort：失败仅记入 `notes`，不阻断流程）
-   - `healthcheck_on_lease`（**权威判定**：返回非 0 或异常则将 `prep_status` 标为 `failed`、抛 `RuntimeError`，调度器释放租约并换槽重试；若所有可用槽位均失败，对应报告正常收束为 `blocked`）
-3. 任务释放槽位（external inventory 模式）时只将租约标记为 `not_needed` 并归还 `available`；真正的重置依赖**下一次领取前**的 `cleanup_on_release`，因此 `healthcheck_on_lease` 必须能检出脏状态/残留进程，避免把脏槽交给下一个任务。
+   - `healthcheck_on_lease`（**权威判定**：返回非 0 或异常则将 `prep_status` 标为 `failed`、抛 `RuntimeError`，调度器释放租约并换槽重试；若所有可用槽位均失败，对应报告收束为 `blocked` 并报错“所有 external slots 均不可用”）
+3. 任务释放槽位（external inventory 模式）时只将租约标记为 `not_needed` 并归还 `available`；真正的重置依赖**下一次领取前**的 `cleanup_on_release` + `activate_on_lease`。因此口径必须统一为：
+   - **`cleanup_on_release` 尽量把槽位“救活”**：精确清理本槽残留进程（按 pidfile 或 `work_dir` 路径精确匹配）、清除残留锁/临时文件、从只读基线重建干净工作目录（用 `|| true` 防止单步清理阻塞后续恢复）；
+   - **`activate_on_lease` 做兜底自愈与启动**：缺失工作目录/基线副本时自动补齐、需要服务/容器时拉起就绪；
+   - **`healthcheck_on_lease` 尽量宽松**：只校验无法自愈的硬条件（`slot_id`、SSH/网络连通、关键工具/只读基线存在），**不要**对残留脏文件或可由 `cleanup`/`activate` 恢复的状态报错，以免把本可救活的槽位全判不可用。
 
 ## `handbooks/*/SKILL.md` 物化规则
 

@@ -59,10 +59,11 @@ description: 把一个已有的手工调试或验证环境转换成 Zhongjing/Br
 
 - 在 `bundle.yaml` 中声明 `documents.guide` 和 `framework.hooks`（模板见 [assets/bundle.yaml](assets/bundle.yaml)）。
 - **Web 上传强制要求声明 `framework.hooks.healthcheck_on_lease`**，否则上传状态直接失败；SDK 预检同样依赖它做权威健康判定。
-- 三个 hook 的编写规范：
+- 三个 hook 的编写规范（**核心原则：宽松 `healthcheck`，强力自愈 `cleanup` + `activate`，避免误报“所有 external slots 均不可用”**）：
   - 必须有 shebang（如 `#!/usr/bin/env bash`）和可执行权限（`chmod +x`），平台直接执行文件本身，工作目录（`cwd`）为 hook 所在目录。
-  - `healthcheck_on_lease` **只能依赖上传检查阶段注入的 4 个环境变量**：`BRAINAFK_ENV_SLOT_JSON`、`BRAINAFK_ENV_BUNDLE_ROOT`、`BRAINAFK_ENV_GUIDE`、`BRAINAFK_ARTIFACT_ROOT`；必须在 **60 秒**内结束、幂等、只读探测，且能发现遗留脏状态（因为 `cleanup_on_release` 失败只记日志不阻断预检）。
-  - `cleanup_on_release` 必须**幂等**：目标槽位没有残留时也要成功返回 0；按 `slot_id` 精确清理，严禁 `pkill` 宽匹配。
+  - **`cleanup_on_release`（救活 + 幂等清理）**：调度器在每次领取槽位前先执行它（best-effort）。务必按 `slot_id` / `work_dir` 精确杀掉本槽残留进程（如遗留的 PoC、QEMU、服务进程，严禁无条件宽匹配 `pkill` 误杀其他槽）、清理锁文件与临时产物、并从只读基线重建干净 `work_dir`；单步非致命清理失败用 `|| true` 兜底继续执行后续恢复，确保幂等返回 0。
+  - **`activate_on_lease`（兜底自愈 + 启动就绪）**：在 `cleanup` 之后、`healthcheck` 之前运行。负责检查并**自动补齐**缺失的 `work_dir` 子目录/基线文件、清理陈旧锁、拉起容器或常驻服务，确保环境处于可运行状态。
+  - **`healthcheck_on_lease`（尽量宽松，只查硬条件）**：**只能依赖上传检查阶段注入的 4 个环境变量**：`BRAINAFK_ENV_SLOT_JSON`、`BRAINAFK_ENV_BUNDLE_ROOT`、`BRAINAFK_ENV_GUIDE`、`BRAINAFK_ARTIFACT_ROOT`；必须在 **60 秒**内结束、只读探测。**只检查不可自愈的硬前置条件**（`slot_id` 合法、SSH/网络可达、核心工具链与只读基线存在）；**不要**因为存在残留临时文件/日志、或可通过 `cleanup`/`activate` 自动补齐的可写目录状态而报错退出，避免全池被判不可用。
 
 ### 4. 编写 `ENVIRONMENT_GUIDE.md` 与 `handbooks/`
 

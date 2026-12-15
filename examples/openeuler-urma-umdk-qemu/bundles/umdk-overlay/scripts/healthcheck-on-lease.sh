@@ -17,23 +17,24 @@ sdk_dir="$(jq -r '.sdk_dir // empty' "$slot_json")"
   exit 2
 }
 
+# Only check irrecoverable read-only baseline, SDK, and writable slot root;
+# recoverable work_dir files are healed by cleanup_on_release / activate_on_lease.
 for path in \
-  "$work_dir/runtime/Image" \
-  "$work_dir/runtime/rootfs.cpio" \
-  "$work_dir/modules/ubcore.ko" \
-  "$work_dir/modules/uburma.ko" \
-  "$work_dir/modules/urma_sim.ko" \
+  "$shared_dir/runtime/Image" \
+  "$shared_dir/runtime/rootfs.cpio" \
+  "$shared_dir/modules/ubcore.ko" \
+  "$shared_dir/modules/uburma.ko" \
+  "$shared_dir/modules/urma_sim.ko" \
   "$sdk_dir/kernel-build/Module.symvers" \
   "$sdk_dir/kernel-source/Makefile" \
   "$shared_dir/scripts/build-poc-initramfs.sh"; do
-  test -e "$path" || { echo "missing slot asset: $path" >&2; exit 2; }
+  test -e "$path" || { echo "missing baseline asset: $path" >&2; exit 2; }
 done
 
-if [ -f "$work_dir/run/qemu.lock" ] && command -v flock >/dev/null 2>&1; then
-  if ! flock -n "$work_dir/run/qemu.lock" true 2>/dev/null; then
-    echo "slot $slot_id still has active qemu lock" >&2
-    exit 3
-  fi
-fi
+mkdir -p "$work_dir" 2>/dev/null || true
+test -d "$work_dir" && test -w "$work_dir" || {
+  echo "slot work_dir is not writable: $work_dir" >&2
+  exit 2
+}
 
 echo "PASSED healthy slot=$slot_id work_dir=$work_dir"

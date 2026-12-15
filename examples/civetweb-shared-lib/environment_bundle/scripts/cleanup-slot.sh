@@ -16,10 +16,16 @@ case "$work_dir" in
   /|/tmp|/home|/root) echo "refusing unsafe work_dir: $work_dir" >&2; exit 2 ;;
 esac
 
+if command -v pkill >/dev/null 2>&1; then
+  pkill -TERM -f "$work_dir/" 2>/dev/null || true
+  sleep 0.2
+  pkill -KILL -f "$work_dir/" 2>/dev/null || true
+fi
+
 mkdir -p "$work_dir/src" "$work_dir/include" "$work_dir/build" "$work_dir/run" "$work_dir/evidence"
 
-rm -f "$work_dir/build/poc" "$work_dir/build/libcivetweb.so" "$work_dir/Makefile"
-rm -rf "$work_dir/run"/* "$work_dir/evidence"/* "$work_dir/src"/* "$work_dir/include"/*
+rm -f "$work_dir/build/poc" "$work_dir/build/libcivetweb.so" "$work_dir/Makefile" "$work_dir/run/run.lock" || true
+rm -rf "$work_dir/run"/* "$work_dir/evidence"/* "$work_dir/src"/* "$work_dir/include"/* || true
 
 cp "$shared_dir/Makefile" "$work_dir/Makefile"
 cp -a "$shared_dir/src/." "$work_dir/src/"

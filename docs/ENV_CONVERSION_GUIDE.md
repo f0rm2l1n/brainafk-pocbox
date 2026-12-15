@@ -84,15 +84,13 @@ framework:
     cleanup_on_release: scripts/cleanup-slot.sh
 ```
 
-编写 Hook 必须遵守的契约：
+编写 Hook 必须遵守的契约（**统一口径：宽松 `healthcheck`，强力自愈 `cleanup` + `activate`**）：
 - **必须有 shebang（如 `#!/usr/bin/env bash`）和可执行权限（`chmod +x`）**。
-- **`healthcheck-on-lease.sh` 只能依赖 4 个环境变量**：
-  - `BRAINAFK_ENV_SLOT_JSON`（本次选中的单行 slot JSON 文件路径）
-  - `BRAINAFK_ENV_BUNDLE_ROOT`（bundle 根目录）
-  - `BRAINAFK_ENV_GUIDE`（`ENVIRONMENT_GUIDE.md` 路径）
-  - `BRAINAFK_ARTIFACT_ROOT`（当前 attempt 产物目录）
-  必须在 **60 秒**内结束、只读探测，且能发现上一轮残留的脏进程或锁文件。
-- **`cleanup-slot.sh` 必须幂等**：即使槽位原本就是干净的也要返回 0；按当前 `slot_id` / `work_dir` 精确清理，严禁 `pkill` 宽匹配或误删共享基线。
+- **`cleanup-slot.sh` 负责强力救活与幂等重置**：每次任务领取槽位前由调度器优先执行。按当前 `slot_id` / `work_dir` 精确杀掉本槽残留进程（严禁无条件宽匹配 `pkill` 误杀其他槽）、删除残留锁文件/临时文件、从只读基线重建干净 `work_dir`（单步非致命清理用 `|| true` 兜底，保证幂等返回 0）。
+- **`activate-on-lease.sh` 负责兜底自愈与启动**：在 `cleanup` 之后、`healthcheck` 之前运行；若 `work_dir` 缺失基线副本/子目录则自动补齐，若需容器/常驻服务则拉起就绪。
+- **`healthcheck-on-lease.sh` 尽量宽松（只查硬条件），避免误报“所有 external slots 均不可用”**：
+  - 只能依赖 4 个环境变量：`BRAINAFK_ENV_SLOT_JSON`、`BRAINAFK_ENV_BUNDLE_ROOT`、`BRAINAFK_ENV_GUIDE`、`BRAINAFK_ARTIFACT_ROOT`，必须在 **60 秒**内结束、只读探测；
+  - 只校验真正不可自愈的硬前置条件（`slot_id` 合法、SSH/网络可达、核心工具链与只读基线存在）；**不要**因为历史临时文件、或可由 `cleanup`/`activate` 补齐的可写目录状态而报错退出。
 
 ### 第 4 步：编写 `ENVIRONMENT_GUIDE.md` 与 `handbooks/`
 
