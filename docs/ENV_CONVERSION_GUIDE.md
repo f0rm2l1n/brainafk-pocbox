@@ -143,7 +143,7 @@ python3 skills/env-to-zhongjing-poc/scripts/validate_deliverables.py \
 
 ---
 
-## 五、后续维护与能力加强
+## 五、格式参考与后续强化
 
-基础环境跑通后，如需持续扩充 `handbooks/`、同步升级生命周期钩子或基于同一底座拆出多视角 bundle（并避开 `brainafk` 静默跳过 handbook 的规则），请继续阅读：
-- [环境维护与持续增强指南](ENV_MAINTENANCE_AND_ENHANCEMENT.md)
+- **字段与格式细则**：[`environment_bundle` 与 `bundle.yaml` 格式规范](BUNDLE_FORMAT_SPEC.md)
+- **持续维护与增强**：[环境维护与能力增强指南](ENV_MAINTENANCE_AND_ENHANCEMENT.md)（沉淀领域状态机 Skill、增加插桩重编能力、加固坏槽自愈以及同底座拆出多视角 Bundle）

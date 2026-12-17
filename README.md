@@ -15,7 +15,8 @@
 
 - **设计理念与演进故事**：[从一份产品源码到可并发的 PoC 与修复环境（以 `civetweb-shared-lib` 为例）](docs/PRODUCT_TO_RUNTIME_STORY.md)
 - **环境制作与转化教程**：[如何制作和转化 BrainAFK PoC 环境](docs/ENV_CONVERSION_GUIDE.md)
-- **环境维护与增强指南**：[如何维护并加强 `environment_bundle`（新增 `handbooks` / 多视角拆分 / `brainafk` 加载避坑）](docs/ENV_MAINTENANCE_AND_ENHANCEMENT.md)
+- **环境维护与增强指南**：[怎么把环境维护好、养得更强（领域 Skill / 重编插桩 / 坏槽自愈）](docs/ENV_MAINTENANCE_AND_ENHANCEMENT.md)
+- **Bundle 与 `bundle.yaml` 格式规范**：[`environment_bundle` 与 `bundle.yaml` 结构说明](docs/BUNDLE_FORMAT_SPEC.md)
 - **依赖与内网源清单**：[各环境依赖与镜像源配置清单](docs/DEPENDENCIES.md)
 - **配套 Skills**：[`skills/`](skills/)
   - [`skills/env-to-zhongjing-poc/`](skills/env-to-zhongjing-poc/SKILL.md)：把已有手工验证环境转化为 `environment_bundle` + `slots.jsonl`（附带契约校验器 `validate_deliverables.py`）
