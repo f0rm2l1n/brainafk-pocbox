@@ -140,3 +140,10 @@ python3 skills/env-to-zhongjing-poc/scripts/validate_deliverables.py \
 - [`skills/env-to-zhongjing-poc/`](../skills/env-to-zhongjing-poc/SKILL.md)：把已有调试/验证环境转换成 BrainAFK external `environment_bundle` + `slots.jsonl`，附带完整模板与 `validate_deliverables.py`。
 - [`skills/env-to-whitebox-poc/`](../skills/env-to-whitebox-poc/SKILL.md)：把验证环境整理为融合引擎白盒 PoC 表单与分级隔离工作区。
 - [`skills/zhongjing-versus-whitebox/`](../skills/zhongjing-versus-whitebox/SKILL.md)：在白盒 PoC 表单与 Zhongjing `bundle + slots` 之间互相迁移。
+
+---
+
+## 五、后续维护与能力加强
+
+基础环境跑通后，如需持续扩充 `handbooks/`、同步升级生命周期钩子或基于同一底座拆出多视角 bundle（并避开 `brainafk` 静默跳过 handbook 的规则），请继续阅读：
+- [环境维护与持续增强指南](ENV_MAINTENANCE_AND_ENHANCEMENT.md)
